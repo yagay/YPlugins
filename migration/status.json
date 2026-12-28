@@ -1,7 +1,7 @@
 {
   "ydiag": {
     "state": "partial",
-    "remaining": "Target process tracking, monitoring sessions, Perfetto, deep root and hook diagnostics"
+    "remaining": "Monitoring sessions, Perfetto, deep root, network/file/stack tracing and target-event export; basic target lifecycle/intent/WebView hooks implemented, device verification pending"
   },
   "ydownload": {
     "state": "reference",
