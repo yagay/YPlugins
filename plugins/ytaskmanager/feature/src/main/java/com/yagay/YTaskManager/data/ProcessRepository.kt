@@ -1,0 +1,347 @@
+package com.yagay.YTaskManager.data
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import com.yagay.suite.api.InstalledAppCatalog
+import com.yagay.YTaskManager.model.ProcessEntry
+import com.yagay.YTaskManager.model.ProcessKind
+import com.yagay.YTaskManager.root.RootShell
+import android.os.SystemClock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+
+class ProcessRepository(
+    context: Context,
+    private val shell: RootShell,
+) {
+    private val appContext = context.applicationContext
+    private var packageCache: Map<Int, List<PackageIdentity>> = emptyMap()
+    private var packageCacheInitialized = false
+    private var clockTicksPerSecond: Long = 100L
+    private val quickCpu = ProcessCpuEstimator()
+    private val cpuShell = RootShell()
+    data class CpuReading(val percent: Float?, val startTicks: Long)
+
+    /** CPU readings are separate from the fast ps list, including on Root timeouts. */
+    suspend fun sampleCpu(visiblePids: Collection<Int>): Map<Int, CpuReading> = withContext(Dispatchers.IO) {
+        // Never enumerate every /proc process for a metric used only by visible rows.
+        // Keep a bounded list to avoid huge stdout and timeout on Android OEM kernels.
+        val safePids = visiblePids.asSequence().filter { it > 0 }.distinct().take(850).toList()
+        if (safePids.isEmpty()) return@withContext emptyMap()
+        val list = safePids.joinToString(" ")
+        val script = """
+            echo __CPU_META__
+            getconf CLK_TCK 2>/dev/null || echo 100
+            echo __CPU_TICKS__
+            for pid in $list; do
+              IFS= read -r statline < "/proc/${'$'}pid/stat" 2>/dev/null || continue
+              printf '%s\n' "${'$'}statline"
+            done
+        """.trimIndent()
+        val output = cpuShell.execute(script, 6_000, "process-cpu").stdout
+        if (!output.contains("__CPU_TICKS__")) return@withContext emptyMap()
+        val hz = output.substringAfter("__CPU_META__", "")
+            .substringBefore("__CPU_TICKS__", "").trim().toLongOrNull()
+            ?.takeIf { it > 0L } ?: 100L
+        val ticks = output.substringAfter("__CPU_TICKS__", "").lineSequence()
+            .mapNotNull(::parseStat)
+            .associate { it.pid to ProcessCpuEstimator.Ticks(it.startTicks, it.userTicks + it.systemTicks) }
+        val measured = quickCpu.sample(ticks, SystemClock.elapsedRealtime(), hz)
+        // A new PID has a valid start time but no delta yet. Return the
+        // identity too, so the UI can reset a stale recycled-PID sample.
+        ticks.mapValues { (pid, tick) -> CpuReading(measured[pid], tick.startTicks) }
+    }
+
+    fun close() { cpuShell.close() }
+
+    /** Fast list: a single ps command, with no per-process I/O or icon decoding. */
+    suspend fun listProcesses(): List<ProcessEntry> = withContext(Dispatchers.IO) {
+        refreshPackageCacheIfNeeded()
+        val fast = runCatching { listProcessesFromPs() }.getOrDefault(emptyList())
+        if (fast.isNotEmpty()) fast else listDetailedProcesses()
+    }
+
+    /** Slower, richer /proc sample; refresh on a separate, bounded cadence. */
+    suspend fun listDetailedProcesses(): List<ProcessEntry> = withContext(Dispatchers.IO) {
+        refreshPackageCacheIfNeeded()
+
+        // Hot-path rule: avoid spawning cat/awk/stat/sed/readlink once per PID.
+        // Android's /system/bin/sh supports the read/case builtins used here, so each
+        // process normally costs only direct procfs reads inside one persistent root shell.
+        val script = """
+            HZ=$(getconf CLK_TCK 2>/dev/null || echo 100)
+            IFS=' ' read -r UP _ < /proc/uptime 2>/dev/null || UP=0
+            echo "__META__|${'$'}HZ|${'$'}UP"
+            for p in /proc/[0-9]*; do
+              pid=${'$'}{p##*/}
+              IFS= read -r statline < "${'$'}p/stat" 2>/dev/null || continue
+
+              uid=-1
+              rss=0
+              vmsize=0
+              threads=0
+              while IFS= read -r line; do
+                case "${'$'}line" in
+                  Uid:*) set -- ${'$'}line; uid=${'$'}2 ;;
+                  VmRSS:*) set -- ${'$'}line; rss=${'$'}2 ;;
+                  VmSize:*) set -- ${'$'}line; vmsize=${'$'}2 ;;
+                  Threads:*) set -- ${'$'}line; threads=${'$'}2 ;;
+                esac
+              done < "${'$'}p/status" 2>/dev/null
+
+              oom=0
+              IFS= read -r oom < "${'$'}p/oom_score_adj" 2>/dev/null || oom=0
+
+              cmd=''
+              IFS= read -r -d '' cmd < "${'$'}p/cmdline" 2>/dev/null || true
+              [ -n "${'$'}cmd" ] || cmd='-'
+
+              printf '__PROC__|%s|%s|%s|%s|%s|%s|%s\n' \
+                "${'$'}pid" "${'$'}uid" "${'$'}rss" "${'$'}vmsize" "${'$'}threads" "${'$'}oom" "${'$'}cmd"
+              printf '__STAT__|%s\n' "${'$'}statline"
+            done
+        """.trimIndent()
+
+        val raw = try {
+            shell.execute(script, 10_000).stdout
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // Some OEM procfs scans time out or restrict access. Still try the
+            // independent Android ps command rather than treating this as fatal.
+            ""
+        }
+        val parsed = parseProcDump(raw)
+        if (parsed.isNotEmpty()) parsed else listProcessesFromPs()
+    }
+
+    /** Fallback for modern OEM kernels restricting /proc/<pid>/stat. */
+    private suspend fun listProcessesFromPs(): List<ProcessEntry> {
+        // Visible enumeration never waits for a /proc CPU collection.
+        val first = shell.execute("ps -A -o PID,PPID,UID,RSS,NAME 2>/dev/null", 4_000, "process-list").stdout
+        val raw = if (first.lineSequence().count() > 1) first else {
+            val names = shell.execute("ps -A -o PID,PPID,USER,RSS,NAME 2>/dev/null", 4_000, "process-list").stdout
+            if (names.lineSequence().count() > 1) names else ""
+        }
+        val byCommand = packageCache.flatMap { (uid, entries) ->
+            entries.map { entry -> entry.packageName to (uid to entry) }
+        }.toMap()
+        return raw.lineSequence().drop(1).mapNotNull { line ->
+            val fields = line.trim().split(Regex("\\s+"), limit = 5)
+            if (fields.size != 5) return@mapNotNull null
+            val pid = fields[0].toIntOrNull() ?: return@mapNotNull null
+            val ppid = fields[1].toIntOrNull() ?: 0
+            val uid = fields[2].toIntOrNull() ?: -1
+            val rssKb = fields[3].toLongOrNull() ?: 0L
+            val command = fields[4]
+            val direct = byCommand[command.substringBefore(':')]
+            val actualUid = if (uid >= 0) uid else direct?.first ?: -1
+            val identities = packageCache[actualUid].orEmpty()
+            val primary = identities.firstOrNull { command == it.packageName ||
+                command.startsWith(it.packageName + ":") } ?: direct?.second ?: identities.firstOrNull()
+            ProcessEntry(
+                pid = pid, ppid = ppid, uid = actualUid, userName = fields[2],
+                nice = 0, state = "?", rssKb = rssKb, cpuPercent = 0f,
+                cpuSampled = false,
+                name = command.substringAfterLast('/'), command = command,
+                packageNames = identities.map { it.packageName }.ifEmpty {
+                    listOfNotNull(primary?.packageName)
+                },
+                packageName = primary?.packageName, appLabel = primary?.label,
+                icon = null, // The visible Compose row loads its shared icon lazily.
+                kind = when {
+                    primary == null -> ProcessKind.LINUX
+                    primary.system -> ProcessKind.SYSTEM_APP
+                    else -> ProcessKind.USER_APP
+                }
+            )
+        }.toList()
+    }
+
+    suspend fun loadDetails(process: ProcessEntry): ProcessEntry = withContext(Dispatchers.IO) {
+        val pid = process.pid
+        if (pid <= 0) return@withContext process
+        val raw = runCatching {
+            shell.execute(
+                """
+                    p=/proc/$pid
+                    [ -d "${'$'}p" ] || exit 1
+                    exe=$(readlink "${'$'}p/exe" 2>/dev/null | tr '\t\r\n|' '    ')
+                    cgroup=$(tr '\n\t\r|' '    ' < "${'$'}p/cgroup" 2>/dev/null)
+                    user=$(stat -c %U "${'$'}p" 2>/dev/null)
+                    printf '%s|%s|%s\n' "${'$'}user" "${'$'}exe" "${'$'}cgroup"
+                """.trimIndent(),
+                3_000,
+            ).stdout
+        }.getOrDefault("")
+        if (raw.isBlank()) return@withContext process
+        val parts = raw.lineSequence().last().split('|', limit = 3)
+        process.copy(
+            userName = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: process.userName,
+            executablePath = parts.getOrNull(1)?.takeIf { it.isNotBlank() },
+            cgroup = parts.getOrNull(2)?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    suspend fun killProcess(pid: Int): Boolean {
+        if (pid <= 1) return false
+        return shell.execute("kill -9 $pid", 4_000).code == 0
+    }
+
+    suspend fun forceStop(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        val safe = packageName.replace(Regex("[^A-Za-z0-9._]"), "")
+        if (safe != packageName) return false
+        return shell.execute("am force-stop $safe", 5_000).code == 0
+    }
+
+    private fun parseProcDump(text: String): List<ProcessEntry> {
+        val lines = text.lineSequence().toList()
+        val meta = lines.firstOrNull { it.startsWith("__META__|") }?.split('|')
+        val clockTicksPerSecond = meta?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(1L) ?: 100L
+        val uptimeSeconds = meta?.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+
+        val nowMs = System.currentTimeMillis()
+        val result = ArrayList<ProcessEntry>()
+
+        var i = 0
+        while (i < lines.size) {
+            val procLine = lines[i]
+            if (!procLine.startsWith("__PROC__|")) {
+                i++
+                continue
+            }
+            val statLine = lines.getOrNull(i + 1)
+            if (statLine == null || !statLine.startsWith("__STAT__|")) {
+                i++
+                continue
+            }
+
+            val proc = procLine.split('|', limit = 8)
+            val pid = proc.getOrNull(1)?.toIntOrNull()
+            val stat = parseStat(statLine.removePrefix("__STAT__|"))
+            if (pid == null || stat == null || stat.pid != pid) {
+                i += 2
+                continue
+            }
+
+            val uid = proc.getOrNull(2)?.toIntOrNull() ?: -1
+            val rssKb = proc.getOrNull(3)?.toLongOrNull() ?: 0L
+            val virtualMemoryKb = proc.getOrNull(4)?.toLongOrNull() ?: 0L
+            val threads = proc.getOrNull(5)?.toIntOrNull() ?: stat.threads
+            val oom = proc.getOrNull(6)?.toIntOrNull()
+            val command = proc.getOrNull(7).orEmpty().takeUnless { it == "-" }.orEmpty().ifBlank { stat.name }
+
+            // This slow scan supplies metadata, not a second CPU clock.
+            // CPU usage is owned exclusively by sampleCpu().
+            val elapsedSeconds = max(0.0, uptimeSeconds - stat.startTicks.toDouble() / clockTicksPerSecond)
+            val elapsedMs = (elapsedSeconds * 1000.0).toLong()
+            val startTimeMillis = nowMs - elapsedMs
+
+            val identities = packageCache[uid].orEmpty()
+            val primary = identities.firstOrNull { identity ->
+                command == identity.packageName || command.startsWith(identity.packageName + ":")
+            } ?: identities.firstOrNull()
+            val kind = when {
+                identities.isEmpty() -> ProcessKind.LINUX
+                identities.any { it.system } -> ProcessKind.SYSTEM_APP
+                else -> ProcessKind.USER_APP
+            }
+
+            val foreground = identities.isNotEmpty() && (oom?.let { it <= 0 } == true)
+
+            result += ProcessEntry(
+                pid = pid,
+                ppid = stat.ppid,
+                uid = uid,
+                userName = uid.toString(),
+                nice = stat.nice,
+                state = stat.state,
+                rssKb = rssKb,
+                virtualMemoryKb = virtualMemoryKb,
+                cpuPercent = 0f,
+                cpuSampled = false,
+                cpuStartTicks = stat.startTicks,
+                name = stat.name,
+                command = command,
+                executablePath = null,
+                cgroup = null,
+                threads = threads,
+                startTimeMillis = startTimeMillis,
+                elapsedTimeMillis = elapsedMs,
+                oomScoreAdj = oom,
+                isForeground = foreground,
+                packageNames = identities.map { it.packageName },
+                packageName = primary?.packageName,
+                appLabel = primary?.label,
+                icon = null, // The visible Compose row loads its shared icon lazily.
+                kind = kind,
+            )
+            i += 2
+        }
+
+        return result
+    }
+
+    private fun parseStat(raw: String): ProcStat? {
+        val open = raw.indexOf('(')
+        val close = raw.lastIndexOf(')')
+        if (open <= 0 || close <= open) return null
+
+        val pid = raw.substring(0, open).trim().toIntOrNull() ?: return null
+        val name = raw.substring(open + 1, close)
+        val fields = raw.substring(close + 1).trim().split(Regex("\\s+"))
+        if (fields.size < 22) return null
+
+        return ProcStat(
+            pid = pid,
+            name = name,
+            state = fields[0],
+            ppid = fields[1].toIntOrNull() ?: 0,
+            userTicks = fields[11].toLongOrNull() ?: 0L,
+            systemTicks = fields[12].toLongOrNull() ?: 0L,
+            nice = fields[16].toIntOrNull() ?: 0,
+            threads = fields[17].toIntOrNull() ?: 0,
+            startTicks = fields[19].toLongOrNull() ?: 0L,
+        )
+    }
+
+    private fun refreshPackageCacheIfNeeded() {
+        if (packageCacheInitialized) return
+
+        val apps = InstalledAppCatalog.list(appContext, PackageManager.GET_META_DATA)
+        val map = HashMap<Int, MutableList<PackageIdentity>>()
+
+        for (app in apps) {
+            map.getOrPut(app.uid) { mutableListOf() } += PackageIdentity(
+                packageName = app.packageName,
+                label = app.label,
+                 system = app.system ||
+                    (app.info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+            )
+        }
+
+        packageCache = map
+        packageCacheInitialized = true
+    }
+
+    private data class ProcStat(
+        val pid: Int,
+        val name: String,
+        val state: String,
+        val ppid: Int,
+        val userTicks: Long,
+        val systemTicks: Long,
+        val nice: Int,
+        val threads: Int,
+        val startTicks: Long,
+    )
+
+    private data class PackageIdentity(
+        val packageName: String,
+        val label: String,
+         val system: Boolean,
+    )
+}

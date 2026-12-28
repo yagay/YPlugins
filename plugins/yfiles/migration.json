@@ -1,0 +1,20 @@
+{
+  "id": "yfiles",
+  "name": "YFiles",
+  "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
+  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "legacyRuntimeClass": "com.yagay.yfiles.YFilesSuiteRuntime",
+  "legacyHookClasses": [
+    {
+      "id": "yfiles/main",
+      "class": "com.yagay.yfiles.xposed.YFilesModule"
+    }
+  ],
+  "legacyCapabilities": [
+    "ROOT",
+    "LSPOSED",
+    "ALL_FILES",
+    "FILE_SHARE"
+  ],
+  "host": "com.yagay.yplugs"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "yminiguard",
+  "name": "YMiniGuard",
+  "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
+  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "legacyRuntimeClass": "com.yagay.YMiniGuard.GuardRuntime",
+  "legacyHookClasses": [
+    {
+      "id": "yminiguard/main",
+      "class": "com.yagay.YMiniGuard.GuardModule"
+    }
+  ],
+  "legacyCapabilities": [
+    "ROOT",
+    "LSPOSED",
+    "NOTIFICATIONS",
+    "NOTIFICATION_LISTENER"
+  ],
+  "host": "com.yagay.yplugs"
+}

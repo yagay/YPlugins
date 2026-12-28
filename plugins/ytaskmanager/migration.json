@@ -1,0 +1,18 @@
+{
+  "id": "ytaskmanager",
+  "name": "YTaskManager",
+  "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
+  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "legacyRuntimeClass": "com.yagay.YTaskManager.YTaskManagerSuiteRuntime",
+  "legacyHookClasses": [
+    {
+      "id": "ytaskmanager/main",
+      "class": "com.yagay.YTaskManager.xposed.TaskManagerModule"
+    }
+  ],
+  "legacyCapabilities": [
+    "ROOT",
+    "LSPOSED"
+  ],
+  "host": "com.yagay.yplugs"
+}

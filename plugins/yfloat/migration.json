@@ -1,0 +1,22 @@
+{
+  "id": "yfloat",
+  "name": "YFloat",
+  "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
+  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "legacyRuntimeClass": "com.yagay.YFloat.YFloatSuiteRuntime",
+  "legacyHookClasses": [
+    {
+      "id": "yfloat/main",
+      "class": "com.yagay.YFloat.hook.YFloatModule"
+    }
+  ],
+  "legacyCapabilities": [
+    "ROOT",
+    "LSPOSED",
+    "ACCESSIBILITY",
+    "OVERLAY",
+    "NOTIFICATIONS",
+    "FILE_SHARE"
+  ],
+  "host": "com.yagay.yplugs"
+}
