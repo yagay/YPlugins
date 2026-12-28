@@ -41,6 +41,6 @@
   },
   "ytaskmanager": {
     "state": "partial",
-    "remaining": "GPU, network, detailed procfs and system metrics, long-running history, user-defined process actions and full original UI"
+    "remaining": "Long-running history, detailed process procfs and user-defined process actions, original advanced UI; Common-backed system/GPU/UID network sampling implemented, on-device validation pending"
   }
 }

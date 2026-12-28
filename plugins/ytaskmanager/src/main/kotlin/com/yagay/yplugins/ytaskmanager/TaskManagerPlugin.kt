@@ -13,6 +13,7 @@ import com.yagay.common.sdk.concurrent.YTaskScope
 import com.yagay.common.sdk.config.YConfigStore
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin
 import com.yagay.common.services.hosted.YHostedServices
+import com.yagay.common.services.device.YDeviceTelemetry
 import com.yagay.hook.CommonRootCommand
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,10 +27,12 @@ class TaskManagerPlugin : YHostedPlugin {
     private lateinit var worker: YTaskScope
     private val active = AtomicBoolean()
     private val cpu = ProcessCpuEstimator()
+    private lateinit var telemetry: YDeviceTelemetry
     override fun start(application: Context, common: YCommon): AutoCloseable {
         this.common = common
         services = common.services().require(YHostedServices::class.java)
-        config = services.config("ytaskmanager", mapOf("sort" to "memory"))
+        config = services.config("ytaskmanager", mapOf("sort" to "memory", "page" to 0, "auto" to true))
+        telemetry = YDeviceTelemetry(application,services)
         worker = YTaskScope("ytaskmanager", 1, 2)
         active.set(true)
         return AutoCloseable { active.set(false); worker.close() }
@@ -73,7 +76,10 @@ class TaskManagerPlugin : YHostedPlugin {
         val ui=YHostedViews(context)
         val page=ui.page()
         val status=ui.summary("")
-        val refresh=ui.button(tr("Refresh processes", "刷新进程"), Runnable {})
+        val refresh=ui.button(tr("Refresh", "刷新"), Runnable {})
+        val mode=ui.choices(listOf(tr("Processes","进程"),tr("System","系统"),"GPU",tr("Network","网络")))
+        mode.setSelection(config.snapshot().values().integer("page",0).coerceIn(0,3))
+        val auto=ui.switchControl(tr("Automatic sampling","自动采样"),config.snapshot().values().flag("auto",true))
         val filter=ui.search(tr("Filter process name or PID", "筛选进程名称或 PID"))
         val modes=listOf("memory","cpu","name","pid")
         val labels=listOf(tr("Memory","内存"),"CPU",tr("Name","名称"),"PID")
@@ -81,12 +87,12 @@ class TaskManagerPlugin : YHostedPlugin {
         sorter.setSelection(modes.indexOf(config.snapshot().values().snapshot()["sort"] as? String ?: "memory").coerceAtLeast(0))
         val list=ui.list()
         val controls=ui.card(page)
-        controls.addView(status); controls.addView(refresh); controls.addView(filter); controls.addView(sorter)
+        controls.addView(mode); controls.addView(status); controls.addView(refresh); controls.addView(auto); controls.addView(filter); controls.addView(sorter)
         ui.body(page,list)
         var rows = emptyList<Row>()
         var visible = emptyList<Row>()
         fun render() {
-            if (!active.get()) return
+            if (!active.get() || mode.selectedItemPosition!=0) return
             val query = filter.text.toString().trim()
             val filtered = rows.filter { it.name.contains(query, true) || it.pid.toString().contains(query) }
             visible = when (sorter.selectedItemPosition) {
@@ -100,15 +106,64 @@ class TaskManagerPlugin : YHostedPlugin {
                     (it.cpu?.let { value -> String.format(Locale.ROOT, "%.1f%%", value) } ?: "—")
             })
         }
+        fun formatPercent(v: Float?) = v?.let { String.format(Locale.ROOT,"%.1f%%",it) } ?: "—"
+        fun frequency(v: Long?)=v?.let { "${it/1000000} MHz" } ?: "—"
+        fun sampleDetails(index:Int): Pair<String,List<String>> = when(index){
+            1 -> telemetry.system().let { v ->
+                tr("System metrics","系统指标") to listOf(
+                    "CPU ${formatPercent(v.cpuPercent)} · ${v.cpuCoreCount} ${tr("cores","核心")}",
+                    "${tr("RAM","内存")} ${v.ramUsedBytes/1048576} / ${v.ramTotalBytes/1048576} MiB",
+                    "${tr("Available","可用")} ${v.ramAvailableBytes/1048576} MiB",
+                    "${tr("Cache / buffers","缓存 / 缓冲")} ${v.cachedBytes/1048576} / ${v.buffersBytes/1048576} MiB",
+                    "Swap ${v.swapUsedBytes/1048576} / ${v.swapTotalBytes/1048576} MiB",
+                    "SoC ${v.soc.ifEmpty{"—"}} · ${v.architecture} ${v.abi}",
+                    "${tr("CPU temperature","CPU 温度")} ${v.cpuTemperatureC?.let{"$it °C"}?:"—"}",
+                    "${tr("Governor","调度策略")} ${v.governor.ifEmpty{"—"}}",
+                    "${tr("Uptime","运行时间")} ${v.uptimeMillis/1000} s"
+                )+v.cpuCores.map { c -> "CPU ${c.core} · ${frequency(c.currentKHz?.times(1000))} · ${frequency(c.minKHz?.times(1000))} – ${frequency(c.maxKHz?.times(1000))}" }
+            }
+            2 -> telemetry.gpu().let { v ->
+                "GPU" to listOf(
+                    "${v.vendor?:"—"} · ${v.renderer?:"—"}",
+                    "OpenGL ${v.openGlVersion?:"—"}", "GLSL ${v.glslVersion?:"—"}",
+                    "Vulkan ${if(v.vulkanSupported) v.vulkanApiVersion?:"supported" else "—"}",
+                    "${tr("Load","负载")} ${formatPercent(v.usagePercent)}",
+                    "${tr("Current frequency","当前频率")} ${frequency(v.currentHz)}",
+                    "${tr("Frequency range","频率范围")} ${frequency(v.minHz)} – ${frequency(v.maxHz)}")
+            }
+            else -> telemetry.network(emptySet()).let { v ->
+                v.backend to (listOf("↓ ${v.totalRxBytesPerSecond/1024} KiB/s   ↑ ${v.totalTxBytesPerSecond/1024} KiB/s",
+                if(v.uidCountersAvailable) tr("Cross-UID counters available","应用 UID 计数可用") else tr("Cross-UID counters unavailable; device total or own UID only","应用 UID 计数不可用；仅设备总量或本应用"),
+                if(v.entries.isEmpty()) tr("Waiting for interval sample / no active traffic","等待间隔采样 / 暂无活跃流量") else tr("Active traffic","活跃流量"))+
+                v.entries.map { e -> "${e.label} · UID ${e.uid}\n↓ ${e.rxBytesPerSecond/1024} KiB/s   ↑ ${e.txBytesPerSecond/1024} KiB/s" })
+            }
+        }
         fun collect() {
             if (!active.get() || !refresh.isEnabled) return
             refresh.isEnabled = false
             val sort = modes[sorter.selectedItemPosition.coerceIn(0, modes.lastIndex)]
+            val selected=mode.selectedItemPosition.coerceIn(0,3)
+            val autoSample=auto.isChecked
+            filter.visibility=if(selected==0) View.VISIBLE else View.GONE
+            sorter.visibility=if(selected==0) View.VISIBLE else View.GONE
             try {
                 worker.submit {
                     try {
                         val old = config.refresh()
-                        config.patch(old.revision(), mapOf("sort" to sort))
+                        config.patch(old.revision(), mapOf("sort" to sort, "page" to selected,"auto" to autoSample))
+                        if(selected!=0){
+                            val data=sampleDetails(selected)
+                            page.post {
+                                if(active.get()){
+                                    refresh.isEnabled=true
+                                    if(mode.selectedItemPosition==selected){
+                                        status.text=data.first
+                                        ui.setRows(list,data.second)
+                                    } else collect()
+                                }
+                            }
+                            return@submit null
+                        }
                         val mem = ActivityManager.MemoryInfo()
                         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(mem)
                         val memory = "${tr("RAM", "内存")}: ${(mem.totalMem - mem.availMem).coerceAtLeast(0) / 1048576} / ${mem.totalMem / 1048576} MiB"
@@ -116,6 +171,8 @@ class TaskManagerPlugin : YHostedPlugin {
                         val result = processes()
                         page.post {
                             if (active.get()) {
+                                refresh.isEnabled=true
+                                if(mode.selectedItemPosition!=selected){collect();return@post}
                                 rows = result
                                 status.text = memory + "\n" + if (authorized) "${result.size} ${tr("processes", "个进程")}" else tr("Authorize Root in YPlugs first", "请先在 YPlugs 授权 Root")
                                 render()
@@ -137,7 +194,13 @@ class TaskManagerPlugin : YHostedPlugin {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) { render() }
         }
+        mode.onItemSelectedListener=object: android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?,view: View?,pos:Int,id:Long){collect()}
+        }
+        auto.setOnCheckedChangeListener { _,_ -> collect() }
         list.setOnItemClickListener { _, _, position, _ ->
+            if(mode.selectedItemPosition!=0)return@setOnItemClickListener
             val row = visible.getOrNull(position) ?: return@setOnItemClickListener
             val pkg = row.name.substringBefore(':')
             val eligible = rootReady() && pkg != context.packageName && CommonRootCommand.validPackage(pkg) &&
@@ -160,6 +223,17 @@ class TaskManagerPlugin : YHostedPlugin {
             }
             dialog.show()
         }
+        val poll=object: Runnable{
+            override fun run(){
+                if(!active.get()||!page.isAttachedToWindow)return
+                if(auto.isChecked)collect()
+                page.postDelayed(this,5000)
+            }
+        }
+        page.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener{
+            override fun onViewAttachedToWindow(v:View){page.removeCallbacks(poll);page.post(poll)}
+            override fun onViewDetachedFromWindow(v:View){page.removeCallbacks(poll)}
+        })
         page.post { collect() }
         return page
     }
