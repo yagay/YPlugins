@@ -1,0 +1,65 @@
+name: Compile changed Common-hosted plugins
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.1'
+      - name: Install SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          "$SDKMANAGER" --install 'platforms;android-37.0' 'build-tools;36.0.0'
+      - name: Build locked Common SDK
+        run: |
+          git clone https://github.com/yagay/YCommon.git "$RUNNER_TEMP/YCommon"
+          git -C "$RUNNER_TEMP/YCommon" checkout --detach "$(python3 -c 'import json; print(json.load(open("ycommon.lock.json"))["commit"])')"
+          gradle -p "$RUNNER_TEMP/YCommon/common-build" :core:assembleRelease
+          aar=$(find "$RUNNER_TEMP/YCommon/common-build/core/build/outputs/aar" -name '*release.aar' | head -1)
+          unzip -p "$aar" classes.jar > "$RUNNER_TEMP/common-core.jar"
+          echo "YCOMMON_CORE_JAR=$RUNNER_TEMP/common-core.jar" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$(find "$ANDROID_HOME/platforms" -name android.jar | grep 'android-37' | head -1)" >> "$GITHUB_ENV"
+          echo "D8=$ANDROID_HOME/build-tools/36.0.0/d8" >> "$GITHUB_ENV"
+      - name: Build selected plugin payloads, never legacy sources
+        env:
+          BEFORE: ${{ github.event.before }}
+          MODE: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          declare -a changed=()
+          if [[ "$MODE" == workflow_dispatch ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changed=(all)
+          else
+            mapfile -t changed < <(git diff --name-only "$BEFORE" HEAD)
+          fi
+          for dir in plugins/*; do
+            test -f "$dir/manifest.json" && test -d "$dir/src/main/java" || continue
+            id=${dir##*/}
+            for file in "${changed[@]}"; do
+              if [[ "$file" == all || "$file" == "$dir/"* || "$file" == tools/* || "$file" == ycommon.lock.json || "$file" == .github/workflows/* ]]; then
+                bash tools/build-plugin.sh "$id"
+                break
+              fi
+            done
+          done
+          javac --release 17 -cp "$YCOMMON_CORE_JAR" -d "$RUNNER_TEMP/signer" tools/SignPlugin.java
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-plugin-payloads
+          path: |
+            build/*/dex/classes.dex
+            build/*/manifest.json
+          if-no-files-found: warn

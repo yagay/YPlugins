@@ -1,19 +1,9 @@
 {
   "id": "ydiag",
   "name": "YDiag",
+  "migrationState": "PARTIAL_COMMON_PORT",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
-  "legacyRuntimeClass": "com.yagay.ydiag.YDiagRuntime",
-  "legacyHookClasses": [
-    {
-      "id": "ydiag/main",
-      "class": "com.yagay.ydiag.xposed.YDiagModule"
-    }
-  ],
-  "legacyCapabilities": [
-    "ROOT",
-    "LSPOSED",
-    "NOTIFICATIONS"
-  ],
-  "host": "com.yagay.yplugs"
+  "implemented": ["native embedded diagnostic page", "YCommon SDK state", "bounded process log collection", "owned background task lifecycle"],
+  "pending": ["root logcat tracking", "app process monitoring", "target-specific LSPosed deep tracking", "Perfetto capture", "original evidence export and persistent sessions"],
+  "legacySource": "feature (reference only; never included by the new builder)"
 }
