@@ -30,3 +30,9 @@ The signed host verifies the minimum before execution, and retains one
 previous signed generation for rollback. YDiag uses Common's diagnostic
 classifier and persistent settings as well as bounded current/historical
 process log collectors.
+
+YTaskManager now has an active hosted native process browser: Common Root
+authorization, bounded process/RSS enumeration, PID-reuse-aware CPU samples,
+unprivileged RAM, filtering/sorting, and explicit confirmed user-app force stop.
+GPU/network details, full system history and remaining original UI still need
+porting; this is marked partial in the migration audit.
