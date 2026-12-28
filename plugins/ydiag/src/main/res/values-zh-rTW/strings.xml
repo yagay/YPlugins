@@ -1,0 +1,6 @@
+<resources>
+    <string name="target_title">目標處理程序監測</string>
+    <string name="target_help">填寫目標套件名稱或套件名稱:處理程序，多個以逗號分隔；儲存後在管理器狀態頁申請 LSPosed 作用域，首次載入需重新啟動目標處理程序。</string>
+    <string name="target_hint">目標套件 / 處理程序</string>
+    <string name="target_save">儲存監測設定</string>
+</resources>

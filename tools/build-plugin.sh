@@ -20,14 +20,46 @@ assert m['id']==sys.argv[2] and m['pluginApi']==1 and m['versionCode']>0
 PY
 out="build/$id"
 mkdir -p "$out/classes" "$out/dex"
-rm -rf "$out/classes" "$out/dex"
+rm -rf "$out/classes" "$out/dex" "$out/extras" "$out/generated-r" "$out/compiled-res.zip" "$out/resource-manifest.xml"
 mkdir -p "$out/classes" "$out/dex"
-# Native resources and native libraries are not supported by the current DEX bundle format.
-for extra in res assets jniLibs; do
-    if [[ -d "$dir/src/main/$extra" ]]; then
-        echo "Hosted resource/native contract not implemented: $extra" >&2; exit 1
+# V2 extras are separately signed by the offline signer. Never bundle runtime SDK classes.
+mkdir -p "$out/extras" "$out/generated-r"
+if [[ -d "$dir/src/main/res" ]]; then
+    AAPT2="$(dirname "$D8")/aapt2"
+    test -x "$AAPT2"
+    package="com.yagay.yplugins.${id//-/_}.resources"
+    if [[ -f "$dir/resource-package.txt" ]]; then package=$(cat "$dir/resource-package.txt"); fi
+    [[ "$package" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]] || exit 2
+    printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s"><application android:hasCode="false"/></manifest>\n' "$package" > "$out/resource-manifest.xml"
+    "$AAPT2" compile --dir "$dir/src/main/res" -o "$out/compiled-res.zip"
+    "$AAPT2" link -I "$ANDROID_JAR" --manifest "$out/resource-manifest.xml" --min-sdk-version 31 \
+        --target-sdk-version 37 --java "$out/generated-r" -o "$out/extras/resources.apk" "$out/compiled-res.zip"
+fi
+if [[ -d "$dir/src/main/assets" ]]; then
+    test -z "$(find "$dir/src/main/assets" -type l -print -quit)"
+    cp -R "$dir/src/main/assets" "$out/extras/assets"
+fi
+if [[ -d "$dir/src/main/jniLibs" ]]; then
+    test -z "$(find "$dir/src/main/jniLibs" -type l -print -quit)"
+    if [[ -d "$dir/src/main/jniLibs/arm64-v8a" ]]; then
+        mkdir -p "$out/extras/lib"
+        cp -R "$dir/src/main/jniLibs/arm64-v8a" "$out/extras/lib/arm64-v8a"
     fi
-done
+fi
+python3 - "$out/extras" <<'PYEXTRAS'
+from pathlib import Path
+import sys,re
+root=Path(sys.argv[1]); total=0; count=0
+for file in root.rglob('*'):
+    if file.is_symlink(): raise SystemExit("Symlink in plugin extras")
+    if not file.is_file(): continue
+    name=file.relative_to(root).as_posix()
+    valid=(name=='resources.apk' or re.fullmatch(r'lib/arm64-v8a/lib[A-Za-z0-9_.-]+\.so',name) or
+           (name.startswith('assets/') and all(re.fullmatch(r'[A-Za-z0-9_.-]+',x) and x not in {'.','..'} for x in name.split('/'))))
+    size=file.stat().st_size; total+=size; count+=1
+    if not valid or len(name)>240 or size>32*1024*1024 or total>48*1024*1024 or count>512:
+        raise SystemExit("Invalid extra: "+name)
+PYEXTRAS
 sources=()
 for lang in java kotlin; do
     if [[ -d "$dir/src/main/$lang" ]]; then sources+=("$dir/src/main/$lang"); fi
@@ -37,12 +69,12 @@ if grep -REn 'com\.yagay\.(suite|ysuite|yui)\.|io\.github\.libxposed|de\.robv\.a
 fi
 if [[ -d "$dir/src/main/kotlin" ]]; then
     gradle -p tools/payload-compiler --no-daemon :assembleRelease \
-        -PpayloadDir="$(realpath "$dir")" -PhostedClasspath="$(realpath "$YCOMMON_HOSTED_CLASSPATH")"
+        -PpayloadDir="$(realpath "$dir")" -PhostedClasspath="$(realpath "$YCOMMON_HOSTED_CLASSPATH")" -PgeneratedR="$(realpath "$out/generated-r")"
     aar=tools/payload-compiler/build/outputs/aar/hosted-payload-release.aar
     test -f "$aar"
     unzip -p "$aar" classes.jar > "$out/plugin.jar"
 else
-    find "$dir/src/main/java" -type f -name '*.java' | sort > "$out/sources"
+    find "$dir/src/main/java" "$out/generated-r" -type f -name '*.java' | sort > "$out/sources"
     test -s "$out/sources"
     javac --release 17 -classpath "$ANDROID_JAR:$classpath" -d "$out/classes" @"$out/sources"
     jar cf "$out/plugin.jar" -C "$out/classes" .

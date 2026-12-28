@@ -7,7 +7,7 @@ import java.util.zip.*;
 /** Offline signer. Key and password are never uploaded or embedded in plugin sources. */
 public final class SignPlugin {
     public static void main(String[] args)throws Exception{
-        if(args.length!=5)throw new IllegalArgumentException("manifest dex output keystore alias");
+        if(args.length!=5&&args.length!=6)throw new IllegalArgumentException("manifest dex output keystore alias [extras-directory]");
         String password=System.getenv("YPLUGIN_KEYSTORE_PASSWORD");
         if(password==null)throw new IllegalArgumentException("YPLUGIN_KEYSTORE_PASSWORD missing");
         char[] pass=password.toCharArray();
@@ -19,10 +19,28 @@ public final class SignPlugin {
         byte[] m=Files.readAllBytes(Path.of(args[0])), d=Files.readAllBytes(Path.of(args[1]));
         if(m.length>65536||d.length>YHostedBundle.MAX_DEX)throw new IOException("payload too large");
         String algorithm=switch(key.getAlgorithm()){case "RSA"->"SHA256withRSA";case "EC"->"SHA256withECDSA";default->throw new GeneralSecurityException("unsupported key");};
+        java.util.Map<String,byte[]> extras=new java.util.TreeMap<>();
+        if(args.length==6){
+            Path root=Path.of(args[5]).toRealPath();
+            try(var paths=Files.walk(root)){
+                int total=0;
+                for(Path path:paths.toArray(Path[]::new)){
+                    if(Files.isSymbolicLink(path))throw new IOException("symlink is not a plugin asset");
+                    if(Files.isDirectory(path))continue;
+                    String name=root.relativize(path).toString().replace(File.separatorChar,'/');
+                    long size=Files.size(path);
+                    if(!YHostedBundle.validExtra(name)||size>YHostedBundle.MAX_EXTRA_ENTRY||
+                        extras.size()>=YHostedBundle.MAX_EXTRA_COUNT||(total+=(int)size)>YHostedBundle.MAX_EXTRAS)
+                        throw new IOException("invalid or oversized plugin asset");
+                    extras.put(name,Files.readAllBytes(path));
+                }
+            }
+        }
         Signature signer=Signature.getInstance(algorithm);signer.initSign(key);
-        signer.update(YHostedBundle.signatureInput(m,d));byte[] signed=signer.sign();
+        signer.update(YHostedBundle.signatureInput(m,d,extras));byte[] signed=signer.sign();
         try(ZipOutputStream zip=new ZipOutputStream(Files.newOutputStream(Path.of(args[2]),StandardOpenOption.CREATE_NEW))){
-            for(var e:java.util.Map.of("manifest.json",m,"classes.dex",d,"signature.sig",signed).entrySet()){
+            var all=new java.util.TreeMap<>(extras);all.put("manifest.json",m);all.put("classes.dex",d);all.put("signature.sig",signed);
+            for(var e:all.entrySet()){
                 zip.putNextEntry(new ZipEntry(e.getKey()));zip.write(e.getValue());zip.closeEntry();
             }
         }

@@ -16,6 +16,8 @@ import com.yagay.common.sdk.concurrent.YTaskScope;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetContext;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginResources;
+import com.yagay.yplugins.ydiag.resources.R;
 import com.yagay.common.sdk.plugin.YPluginProtocol;
 import java.util.List;
 import java.util.LinkedHashSet;
@@ -30,6 +32,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
     private YHostedServices services;
     private YConfigStore settings;
     private Context application;
+    private YHostedPluginResources pluginResources;
+    @Override public void bindResources(YHostedPluginResources resources){pluginResources=resources;}
     @Override public AutoCloseable start(Context application,YCommon sdk)throws Exception{
         common=sdk;
         this.application=application;
@@ -67,23 +71,24 @@ public final class DiagnosticPlugin implements YHostedPlugin {
     @Override public View createPage(Context context){
         boolean zh=context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui=new YHostedViews(context);
+        var resources=pluginResources.resources(context);
         LinearLayout column=ui.page();
         TextView refresh=ui.button(zh?"刷新诊断":"Refresh diagnostics",()->{});
         TextView status=ui.label("");
         Switch previous=ui.switchControl(zh?"包括历史进程日志":"Include previous process logs",
             settings.snapshot().values().flag("previousProcesses",false));
         LinearLayout targetCard=ui.card(column);
-        targetCard.addView(ui.label(zh?"目标进程监测":"Target process monitoring"));
-        targetCard.addView(ui.summary(zh?"填写目标包名或包名:进程，多个用逗号分隔；保存后在管理器状态页申请 LSPosed 作用域，首次加载需重启目标进程。":"Enter package names or package:process, separated by commas. After saving, request LSPosed scope on the manager status page and restart the target process."));
+        targetCard.addView(ui.label(resources.getString(R.string.target_title)));
+        targetCard.addView(ui.summary(resources.getString(R.string.target_help)));
         var values=settings.snapshot().values();
-        var targets=ui.search(zh?"目标包名 / 进程":"Target package / process");
+        var targets=ui.search(resources.getString(R.string.target_hint));
         targets.setText(values.text("targets",""));
         var lifecycle=ui.switchControl(zh?"Activity 生命周期":"Activity lifecycle",values.flag("lifecycle",true));
         var intent=ui.switchControl(zh?"Intent 调用":"Intent calls",values.flag("intent",false));
         var webview=ui.switchControl(zh?"WebView 载入":"WebView loads",values.flag("webview",false));
         targetCard.addView(targets);targetCard.addView(lifecycle);targetCard.addView(intent);targetCard.addView(webview);
         var saved=ui.summary("");
-        targetCard.addView(ui.button(zh?"保存监测配置":"Save monitoring settings",()->{
+        targetCard.addView(ui.button(resources.getString(R.string.target_save),()->{
             String raw=targets.getText().toString();
             final String normalized;
             try{

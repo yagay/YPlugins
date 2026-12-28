@@ -1,0 +1,6 @@
+<resources>
+    <string name="target_title">Target process monitoring</string>
+    <string name="target_help">Enter package names or package:process, separated by commas. After saving, request LSPosed scope on the manager status page and restart the target process.</string>
+    <string name="target_hint">Target package / process</string>
+    <string name="target_save">Save monitoring settings</string>
+</resources>

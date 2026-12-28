@@ -11,7 +11,7 @@ android {
     buildFeatures { compose true; buildConfig false; androidResources false }
     sourceSets {
         main {
-            java.srcDirs = [new File(payload,'src/main/java')]
+            java.srcDirs = [new File(payload,'src/main/java'), file(providers.gradleProperty('generatedR').get())]
             kotlin.directories.add(new File(payload,'src/main/kotlin').absolutePath)
         }
     }
