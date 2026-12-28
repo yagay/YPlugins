@@ -9,14 +9,16 @@ import com.yagay.common.sdk.config.YConfigStore;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetContext;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec;
+import com.yagay.common.services.YOverlayController;
 import com.yagay.common.services.hosted.YHostedServices;
 import java.util.*;
 
-/** Hosted YFloat configuration plugin. Overlay, accessibility and system_server scope are opt-in. */
+/** Hosted YFloat plugin. Overlay preview uses Common YOverlayController and is never auto-shown. */
 public final class FloatPlugin implements YHostedPlugin {
     private YHostedServices services;
     private YConfigStore config;
     private YTaskScope worker;
+    private YOverlayController previewOverlay;
 
     @Override
     public AutoCloseable start(Context application, YCommon common) throws Exception {
@@ -28,7 +30,21 @@ public final class FloatPlugin implements YHostedPlugin {
         schema.put("ocrBackend", "none");
         config = services.config("yfloat", schema);
         worker = new YTaskScope("yfloat", 1, 8);
-        return () -> worker.close();
+        return () -> {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(this::hidePreview);
+            worker.close();
+        };
+    }
+
+    private void hidePreview() {
+        YOverlayController old;
+        synchronized (this) {
+            old = previewOverlay;
+            previewOverlay = null;
+        }
+        if (old != null) {
+            try { old.close(); } catch (RuntimeException ignored) {}
+        }
     }
 
     @Override
@@ -71,6 +87,30 @@ public final class FloatPlugin implements YHostedPlugin {
         card.addView(ocrPicker);
 
         var actions = ui.card(page);
+        actions.addView(ui.button(zh ? "切换悬浮窗测试预览" : "Toggle overlay test preview", () -> {
+            synchronized (FloatPlugin.this) {
+                if (previewOverlay != null) {
+                    hidePreview();
+                    status.setText(zh ? "已关闭悬浮窗测试预览" : "Overlay preview hidden");
+                    return;
+                }
+                var dm = context.getResources().getDisplayMetrics();
+                int size = (int) (dm.density * 48f);
+                int x = FloatingPositionMath.edgeX(1, dm.widthPixels, size);
+                int y = FloatingPositionMath.yFromBasisPoints(4000, Math.max(0, dm.heightPixels - size));
+                YOverlayController controller = services.overlay(size, size);
+                var badge = ui.label("YF");
+                badge.setOnTouchListener(controller.dragListener());
+                YOverlayController.State state = controller.show(badge, x, y);
+                if (state == YOverlayController.State.SHOWN) {
+                    previewOverlay = controller;
+                    status.setText(zh ? "悬浮窗预览已显示（再次点击或离开页面关闭）" : "Overlay preview shown (tap again or leave page to hide)");
+                } else {
+                    controller.close();
+                    status.setText((zh ? "无法显示悬浮窗: " : "Overlay unavailable: ") + state.name());
+                }
+            }
+        }));
         actions.addView(ui.button(zh ? "保存配置" : "Save settings", () -> {
             Map<String, Object> changes = new LinkedHashMap<>();
             changes.put("highLayer", highLayer.isChecked());
@@ -94,6 +134,10 @@ public final class FloatPlugin implements YHostedPlugin {
                 status.setText(zh ? "任务繁忙" : "Busy");
             }
         }));
+        page.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View v) {}
+            public void onViewDetachedFromWindow(View v) { hidePreview(); }
+        });
         return ui.scroll(page);
     }
 }

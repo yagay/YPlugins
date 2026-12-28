@@ -54,6 +54,10 @@ public final class NfcPlugin implements YHostedPlugin {
     public View createPage(Context context) {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         boolean hasNfc = context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_NFC);
+        android.nfc.NfcAdapter adapter = hasNfc ? android.nfc.NfcAdapter.getDefaultAdapter(context) : null;
+        String nfcState = !hasNfc || adapter == null
+                ? (zh ? "不支持" : "unavailable")
+                : (adapter.isEnabled() ? (zh ? "已开启" : "enabled") : (zh ? "已关闭" : "disabled"));
         YHostedViews ui = new YHostedViews(context);
         var page = ui.page();
         var values = config.snapshot().values();
@@ -63,7 +67,7 @@ public final class NfcPlugin implements YHostedPlugin {
         overview.addView(ui.summary(zh
                 ? "默认关闭，不自动请求 com.android.nfc 作用域。厂商 NCI/轮询反射钩子与恢复状态机仍在迁移中。"
                 : "Disabled by default; never requests com.android.nfc scope automatically. Vendor NCI/polling hooks and recovery state machine are still being migrated."));
-        var status = ui.summary((zh ? "硬件 NFC: " : "NFC hardware: ") + (hasNfc ? (zh ? "支持" : "available") : (zh ? "不支持" : "unavailable")));
+        var status = ui.summary((zh ? "硬件 NFC: " : "NFC hardware: ") + nfcState);
         overview.addView(status);
 
         var card = ui.card(page);

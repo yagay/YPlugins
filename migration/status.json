@@ -9,7 +9,7 @@
   },
   "yentrycleaner": {
     "state": "partial",
-    "remaining": "Pure component-state and resolver filter policies (with unit tests), opt-in system_server target entry and Common native config UI ported. Remaining: full component discovery catalog, per-user PM actions, ordering UI, system hook execution and device validation."
+    "remaining": "Pure component-state/resolver filter policies (with unit tests), Root-backed per-component enable/disable UI with installed-app picker, opt-in system_server target entry and Common native config UI ported. Remaining: full component discovery catalog, ordering UI, system_server discovery filter hooks and device validation."
   },
   "yfiles": {
     "state": "partial",
@@ -17,15 +17,15 @@
   },
   "yfloat": {
     "state": "partial",
-    "remaining": "Overlay layer and FLAG_SECURE probe policies (with unit tests), opt-in secure-capture target entry and Common native config UI ported. Remaining: overlay lifecycle backed by YOverlayController, accessibility capture/gesture engine, on-demand OCR model cache (exceeds 48 MiB bundle limit), native libs and device validation."
+    "remaining": "Overlay layer, FLAG_SECURE probe, CropMath and FloatingPositionMath (with unit tests), explicit YOverlayController test preview, opt-in secure-capture target entry and Common native config UI ported. Remaining: full accessibility capture/gesture engine, on-demand OCR model cache (exceeds 48 MiB bundle limit), native libs and device validation."
   },
   "yminiguard": {
     "state": "partial",
-    "remaining": "Pure playback/lock-screen/fallback/audio-UID/launch policies (with unit tests), opt-in system_server target entry and Common native config UI ported. Remaining: OEM OPlus FlexibleWindow/Edge/Keyguard reflection hooks, media bridge/notification card backed by common-media, system audio observer, host status handoff and OOS17 device validation."
+    "remaining": "Pure playback/lock-screen/fallback/audio-UID/launch policies (with unit tests), opt-in notificationFeed media bridge, opt-in system_server target entry and Common native config UI ported. Remaining: OEM OPlus FlexibleWindow/Edge/Keyguard reflection hooks, full media card controls backed by common-media, system audio observer, host status handoff and OOS17 device validation."
   },
   "ynfc": {
     "state": "partial",
-    "remaining": "Pure NFC control policy (with unit tests), opt-in com.android.nfc target entry and Common native config UI ported. Remaining: vendor NCI/polling reflection hooks, recovery state machine, card profile management and device validation."
+    "remaining": "Pure NFC control policy and RecoveryStateMachine (with unit tests), live NfcAdapter state readout, opt-in com.android.nfc target entry and Common native config UI ported. Remaining: vendor NCI/polling reflection hooks, card profile management and device validation."
   },
   "ynotify": {
     "state": "partial",
@@ -37,7 +37,7 @@
   },
   "ypower": {
     "state": "partial",
-    "remaining": "Detection and supplemental rule catalogs/classifiers (with unit tests), per-app target profiles via YHostedTargetProfiles and Common native config UI ported. Remaining: Java HookProviders, target-side C++ native trace SO delivery and device validation."
+    "remaining": "Detection and supplemental rule catalogs/classifiers (with unit tests), bounded Java file/cmd/debugger observation hooks in PowerTarget, per-app target profiles via YHostedTargetProfiles and Common native config UI ported. Remaining: remaining Java HookProviders, target-side C++ native trace SO delivery and device validation."
   },
   "ytaskmanager": {
     "state": "partial",

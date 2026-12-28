@@ -19,6 +19,8 @@ public final class MiniGuardPlugin implements YHostedPlugin {
     private YHostedServices services;
     private YConfigStore config;
     private YTaskScope worker;
+    private volatile AutoCloseable mediaFeed;
+    private final Set<String> observedMediaPackages = Collections.synchronizedSet(new TreeSet<>());
 
     @Override
     public AutoCloseable start(Context application, YCommon common) throws Exception {
@@ -34,7 +36,37 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         schema.put("blockRemoveKill", true);
         config = services.config("yminiguard", schema);
         worker = new YTaskScope("yminiguard", 1, 8);
-        return () -> worker.close();
+        applyMediaBridge();
+        return () -> {
+            stopMediaBridge();
+            worker.close();
+        };
+    }
+
+    private synchronized void stopMediaBridge() {
+        AutoCloseable old = mediaFeed;
+        mediaFeed = null;
+        if (old != null) try { old.close(); } catch (Exception ignored) {}
+        observedMediaPackages.clear();
+    }
+
+    private synchronized void applyMediaBridge() {
+        stopMediaBridge();
+        var v = config.snapshot().values();
+        if (!v.flag("mediaBridge", false) || !services.notificationListenerAuthorized()) return;
+        String bg = v.text("background", "");
+        if (bg.isEmpty()) return;
+        Set<String> targets = new TreeSet<>();
+        for (String pkg : bg.split(",")) if (YPluginProtocol.validPackage(pkg)) targets.add(pkg);
+        if (targets.isEmpty()) return;
+        try {
+            mediaFeed = services.notificationFeed().subscribe(targets, false, false, entry -> {
+                if ("posted".equals(entry.event())) observedMediaPackages.add(entry.packageName());
+                else if ("removed".equals(entry.event())) observedMediaPackages.remove(entry.packageName());
+            });
+        } catch (RuntimeException ignored) {
+            mediaFeed = null;
+        }
     }
 
     private static String normalizePackages(String raw) {
@@ -78,9 +110,13 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         overview.addView(ui.summary(zh
                 ? "默认关闭，不自动请求 system_server 作用域。开启后需在 YPlugs 请求授权并重启设备/目标进程。OEM 系统反射钩子仍在迁移中。"
                 : "Disabled by default; never requests system_server scope automatically. Enabling requires explicit LSPosed authorization and reboot. OEM reflection hooks are still being migrated."));
+        boolean fallbackReady = MediaFallbackPolicy.shouldActivate(observedMediaPackages.size(), false);
         var status = ui.summary(zh
-                ? ("通知监听：" + (services.notificationListenerAuthorized() ? "已授权" : "未授权"))
-                : ("Notification listener: " + (services.notificationListenerAuthorized() ? "authorized" : "not authorized")));
+                ? ("通知监听：" + (services.notificationListenerAuthorized() ? "已授权" : "未授权")
+                    + " · 观察到活跃包：" + observedMediaPackages.size()
+                    + (fallbackReady ? "（回退候选）" : ""))
+                : ("Notification listener: " + (services.notificationListenerAuthorized() ? "authorized" : "not authorized")
+                    + " · Observed active packages: " + observedMediaPackages.size()));
         overview.addView(status);
 
         var flags = ui.card(page);
@@ -167,6 +203,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                         var current = config.refresh();
                         if (config.patch(current.revision(), changes) == YConfigStore.Result.STALE)
                             throw new IllegalStateException("settings busy");
+                        applyMediaBridge();
                         services.events().publish("yminiguard", YHostedTargetContext.REFRESH_TOPIC, "changed");
                         status.post(() -> {
                             foreground.setText(fg);
