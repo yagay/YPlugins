@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.View;
 import android.widget.*;
 import com.yagay.common.sdk.YCommon;
+import com.yagay.common.services.hosted.YHostedServices;
 import com.yagay.common.sdk.concurrent.YTaskScope;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -14,8 +15,10 @@ public final class DiagnosticPlugin implements YHostedPlugin {
     private final AtomicBoolean active=new AtomicBoolean();
     private YCommon common;
     private YTaskScope tasks;
+    private YHostedServices services;
     @Override public AutoCloseable start(Context application,YCommon sdk){
         common=sdk;
+        services=sdk.services().require(YHostedServices.class);
         tasks=new YTaskScope("ydiag-hosted",1,2);
         active.set(true);
         common.log(4,"ydiag.hosted.start",null);
@@ -36,6 +39,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                 tasks.submit(()->{
                     try {
                         StringBuilder report=new StringBuilder(common.diagnostics().toString()).append('\n');
+                        report.append("Host permission state: ").append(services.permissions()).append('\n');
+                        report.append("Host event count: ").append(services.events().since(0).events().size()).append('\n');
                         for(String log:common.collectLogTails().values()){
                             if(report.length()>=48000)break;
                             report.append('\n').append(log,0,Math.min(log.length(),48000-report.length()));

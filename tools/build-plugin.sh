@@ -5,7 +5,11 @@ id="${1:?plugin id required}"
 [[ "$id" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] || exit 2
 : "${ANDROID_JAR:?path to API 37 android.jar}"
 : "${D8:?path to Android build-tools d8}"
-: "${YCOMMON_CORE_JAR:?path to pinned YCommon common-core classes.jar}"
+: "${YCOMMON_HOSTED_CLASSPATH:?complete Common hosted SDK inventory}"
+classpath=$(python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH")
+IFS=: read -r -a jars <<< "$classpath"
+d8cp=()
+for jar in "${jars[@]}"; do d8cp+=(--classpath "$jar"); done
 dir="plugins/$id"
 test -d "$dir/src/main/java"
 test -f "$dir/manifest.json"
@@ -20,9 +24,13 @@ rm -rf "$out/classes" "$out/dex"
 mkdir -p "$out/classes" "$out/dex"
 find "$dir/src/main/java" -type f -name '*.java' | sort > "$out/sources"
 test -s "$out/sources"
-javac --release 17 -classpath "$ANDROID_JAR:$YCOMMON_CORE_JAR" -d "$out/classes" @"$out/sources"
+if grep -REn "com\.yagay\.suite|io\.github\.libxposed|de\.robv\.android\.xposed" "$dir/src/main/java"; then
+    echo "Old host or raw framework reference forbidden" >&2; exit 1
+fi
+javac --release 17 -classpath "$ANDROID_JAR:$classpath" -d "$out/classes" @"$out/sources"
 jar cf "$out/plugin.jar" -C "$out/classes" .
-"$D8" --min-api 31 --lib "$ANDROID_JAR" --classpath "$YCOMMON_CORE_JAR" --output "$out/dex" "$out/plugin.jar"
+python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH" "$out/plugin.jar" >/dev/null
+"$D8" --min-api 31 --lib "$ANDROID_JAR" "${d8cp[@]}" --output "$out/dex" "$out/plugin.jar"
 test -f "$out/dex/classes.dex"
 test "$(find "$out/dex" -name '*.dex' | wc -l)" -eq 1
 cp "$dir/manifest.json" "$out/manifest.json"
