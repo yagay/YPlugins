@@ -12,8 +12,8 @@
     "remaining": "Component discovery, filtering, per-user policy and system hook execution"
   },
   "yfiles": {
-    "state": "reference",
-    "remaining": "File providers, browser, SAF operations, root and Shizuku and picker hooks"
+    "state": "partial",
+    "remaining": "Original remote file providers, full copy/move/transfer, bookmarks, archives, root and Shizuku operations, picker target hooks. Common SAF persistent tree selection, embedded browse, folder creation, rename, delete and open implemented; device verification pending."
   },
   "yfloat": {
     "state": "reference",
