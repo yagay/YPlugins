@@ -2,7 +2,10 @@ package com.yagay.yplugins.ydiag;
 
 import android.content.Context;
 import android.view.View;
-import android.widget.*;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Switch;
+import com.yagay.common.YHostedViews;
 import com.yagay.common.sdk.YCommon;
 import com.yagay.common.sdk.config.YConfigStore;
 import com.yagay.common.sdk.diagnostic.YAppProcessDiagnostics;
@@ -34,16 +37,16 @@ public final class DiagnosticPlugin implements YHostedPlugin {
     }
     @Override public View createPage(Context context){
         boolean zh=context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
-        LinearLayout column=new LinearLayout(context);column.setOrientation(LinearLayout.VERTICAL);
-        Button refresh=new Button(context);refresh.setText(zh?"刷新诊断":"Refresh diagnostics");
-        TextView status=new TextView(context);status.setTextSize(14);
-        ScrollView scroll=new ScrollView(context);scroll.addView(status);
-        Switch previous=new Switch(context);
-        previous.setText(zh?"包括历史进程日志":"Include previous process logs");
-        previous.setChecked(settings.snapshot().values().flag("previousProcesses",false));
-        column.addView(previous);
-        column.addView(refresh);
-        column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        YHostedViews ui=new YHostedViews(context);
+        LinearLayout column=ui.page();
+        TextView refresh=ui.button(zh?"刷新诊断":"Refresh diagnostics",()->{});
+        TextView status=ui.label("");
+        Switch previous=ui.switchControl(zh?"包括历史进程日志":"Include previous process logs",
+            settings.snapshot().values().flag("previousProcesses",false));
+        LinearLayout card=ui.card(column);
+        card.addView(previous);
+        card.addView(refresh);
+        ui.body(column,ui.scroll(status));
         Runnable read=()->{
             if(!active.get())return;
             refresh.setEnabled(false);

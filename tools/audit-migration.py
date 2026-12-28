@@ -2,6 +2,7 @@
 """Explicit completion gate: reference trees and partial ports never count as migrated."""
 import argparse
 import json
+import re
 from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument('--require-complete', action='store_true')
@@ -24,6 +25,15 @@ for name, item in sorted(status.items()):
         raise SystemExit('Migration state contradicts buildable sources: '+name)
     if item['state'] == 'complete' and item['remaining']:
         raise SystemExit('Complete plugin still lists missing features: '+name)
+    active_ui=[]
+    for source in sources:
+        data=source.read_text()
+        if re.search(r'\b(?:createPage)\s*\(',data):
+            active_ui.append(source)
+            if not re.search(r'\bYHostedViews\s*\(', data):
+                raise SystemExit('Plugin page must use Common native UI: '+str(source))
+            if re.search(r'\b(?:new\s+)?(?:LinearLayout|TextView|Button|Switch|ScrollView|ListView|EditText|Spinner|AlertDialog\.Builder)\s*\(',data):
+                raise SystemExit('Plugin repeats a Common UI widget: '+str(source))
     report.append(dict(id=name, state=item['state'], active=active,
                        activeSources=len(sources), remaining=item['remaining']))
 print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -1,13 +1,13 @@
 package com.yagay.yplugins.ytaskmanager
 
 import android.app.ActivityManager
-import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.SystemClock
 import android.view.View
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
+import com.yagay.common.YHostedViews
 import com.yagay.common.sdk.YCommon
 import com.yagay.common.sdk.concurrent.YTaskScope
 import com.yagay.common.sdk.config.YConfigStore
@@ -70,18 +70,19 @@ class TaskManagerPlugin : YHostedPlugin {
     override fun createPage(context: Context): View {
         val zh = context.resources.configuration.locales[0].language == "zh"
         fun tr(en: String, cn: String) = if (zh) cn else en
-        val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val status = TextView(context)
-        val refresh = Button(context).apply { text = tr("Refresh processes", "刷新进程") }
-        val filter = EditText(context).apply { hint = tr("Filter process name or PID", "筛选进程名称或 PID"); setSingleLine() }
-        val modes = listOf("memory", "cpu", "name", "pid")
-        val sorter = Spinner(context)
-        val labels = listOf(tr("Memory", "内存"), "CPU", tr("Name", "名称"), "PID")
-        sorter.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, labels)
+        val ui=YHostedViews(context)
+        val page=ui.page()
+        val status=ui.summary("")
+        val refresh=ui.button(tr("Refresh processes", "刷新进程"), Runnable {})
+        val filter=ui.search(tr("Filter process name or PID", "筛选进程名称或 PID"))
+        val modes=listOf("memory","cpu","name","pid")
+        val labels=listOf(tr("Memory","内存"),"CPU",tr("Name","名称"),"PID")
+        val sorter=ui.choices(labels)
         sorter.setSelection(modes.indexOf(config.snapshot().values().snapshot()["sort"] as? String ?: "memory").coerceAtLeast(0))
-        val list = ListView(context)
-        page.addView(status); page.addView(refresh); page.addView(filter); page.addView(sorter)
-        page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        val list=ui.list()
+        val controls=ui.card(page)
+        controls.addView(status); controls.addView(refresh); controls.addView(filter); controls.addView(sorter)
+        ui.body(page,list)
         var rows = emptyList<Row>()
         var visible = emptyList<Row>()
         fun render() {
@@ -94,7 +95,7 @@ class TaskManagerPlugin : YHostedPlugin {
                 3 -> filtered.sortedBy { it.pid }
                 else -> filtered.sortedByDescending { it.rss }
             }
-            list.adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, visible.map {
+            ui.setRows(list, visible.map {
                 "${it.name}\nPID ${it.pid} · ${it.rss / 1024} MiB · CPU " +
                     (it.cpu?.let { value -> String.format(Locale.ROOT, "%.1f%%", value) } ?: "—")
             })
@@ -141,11 +142,10 @@ class TaskManagerPlugin : YHostedPlugin {
             val pkg = row.name.substringBefore(':')
             val eligible = rootReady() && pkg != context.packageName && CommonRootCommand.validPackage(pkg) &&
                 runCatching { context.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM == 0 }.getOrDefault(false)
-            val dialog = AlertDialog.Builder(context).setTitle(row.name)
-                .setMessage("PID ${row.pid}\nPPID ${row.ppid}\nUID ${row.uid}\nRSS ${row.rss} KiB")
+            val dialog = ui.dialog(row.name,"PID ${row.pid}\nPPID ${row.ppid}\nUID ${row.uid}\nRSS ${row.rss} KiB")
                 .setNegativeButton(android.R.string.cancel, null)
             if (eligible) dialog.setPositiveButton(tr("Force stop app", "强制停止应用")) { _, _ ->
-                AlertDialog.Builder(context).setMessage(tr("Force stop this app for the current Android user?", "确认强制停止当前 Android 用户的此应用？"))
+                ui.dialog(row.name,tr("Force stop this app for the current Android user?", "确认强制停止当前 Android 用户的此应用？"))
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok) { _, _ ->
                         if (active.get() && rootReady()) runCatching {

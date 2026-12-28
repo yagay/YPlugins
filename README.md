@@ -43,3 +43,7 @@ CI caches this verified complete classpath by the exact Common lock; normal
 updates to one plugin reuse it and rebuild only that plugin. SDK lock or
 compiler changes rebuild every active plugin. No other plugin version is
 changed by a business plugin-only update.
+
+All active native plugin pages now use Common's YHostedViews, whose theme,
+cards, controls, dialogs, search and list styling come from common-ui.
+This is checked separately from build success and business completeness.
