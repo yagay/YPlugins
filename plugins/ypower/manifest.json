@@ -1,1 +1,16 @@
-{"id":"ypower","name":"YPower","version":"2.0.0","versionCode":20000,"pluginApi":1,"minAndroid":31,"entry":"com.yagay.yplugins.ypower.PowerPlugin"}
+{
+  "id": "ypower",
+  "name": "YPower",
+  "version": "2.0.1",
+  "versionCode": 20001,
+  "pluginApi": 2,
+  "minAndroid": 31,
+  "entry": "com.yagay.yplugins.ypower.PowerPlugin",
+  "capabilities": [
+    {
+      "id": "target_process",
+      "purpose": "Observe configured process events",
+      "required": false
+    }
+  ]
+}

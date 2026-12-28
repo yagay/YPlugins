@@ -10,6 +10,7 @@ import com.yagay.common.sdk.plugin.YPluginProtocol;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetContext;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
 import java.util.*;
 
@@ -23,8 +24,8 @@ public final class MiniGuardPlugin implements YHostedPlugin {
     private final Set<String> observedMediaPackages = Collections.synchronizedSet(new TreeSet<>());
 
     @Override
-    public AutoCloseable start(Context application, YCommon common) throws Exception {
-        services = common.services().require(YHostedServices.class);
+    public AutoCloseable start(Context application, YCommon common, YHostedPluginAccess access) throws Exception {
+        services = YHostedServices.forPlugin(common, access);
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("enabled", false);
         schema.put("foreground", "");
@@ -60,7 +61,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         for (String pkg : bg.split(",")) if (YPluginProtocol.validPackage(pkg)) targets.add(pkg);
         if (targets.isEmpty()) return;
         try {
-            mediaFeed = services.notificationFeed().subscribe(targets, false, false, entry -> {
+            mediaFeed = services.subscribeNotifications(targets, false, false, entry -> {
                 if ("posted".equals(entry.event())) observedMediaPackages.add(entry.packageName());
                 else if ("removed".equals(entry.event())) observedMediaPackages.remove(entry.packageName());
             });

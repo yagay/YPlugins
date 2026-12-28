@@ -1,1 +1,21 @@
-{"id":"yfloat","name":"YFloat","version":"2.0.0","versionCode":20000,"pluginApi":1,"minAndroid":31,"entry":"com.yagay.yplugins.yfloat.FloatPlugin"}
+{
+  "id": "yfloat",
+  "name": "YFloat",
+  "version": "2.0.1",
+  "versionCode": 20001,
+  "pluginApi": 2,
+  "minAndroid": 31,
+  "entry": "com.yagay.yplugins.yfloat.FloatPlugin",
+  "capabilities": [
+    {
+      "id": "target_process",
+      "purpose": "Enable configured target integration",
+      "required": false
+    },
+    {
+      "id": "overlay",
+      "purpose": "Show the floating preview",
+      "required": false
+    }
+  ]
+}

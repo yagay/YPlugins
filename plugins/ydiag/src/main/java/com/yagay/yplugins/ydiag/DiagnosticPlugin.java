@@ -11,6 +11,7 @@ import com.yagay.common.sdk.config.YConfigStore;
 import com.yagay.common.sdk.diagnostic.YAppProcessDiagnostics;
 import java.util.Map;
 import java.util.ArrayList;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
 import com.yagay.common.sdk.concurrent.YTaskScope;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
@@ -33,17 +34,48 @@ public final class DiagnosticPlugin implements YHostedPlugin {
     private YConfigStore settings;
     private Context application;
     private YHostedPluginResources pluginResources;
+    private AutoCloseable pendingExport;
     @Override public void bindResources(YHostedPluginResources resources){pluginResources=resources;}
-    @Override public AutoCloseable start(Context application,YCommon sdk)throws Exception{
+    @Override public AutoCloseable start(Context application,YCommon sdk, YHostedPluginAccess access)throws Exception{
         common=sdk;
         this.application=application;
-        services=sdk.services().require(YHostedServices.class);
+        services=YHostedServices.forPlugin(sdk, access);
         settings=services.config("ydiag",Map.of("previousProcesses",false,"targets","","lifecycle",true,"intent",false,"webview",false));
         tasks=new YTaskScope("ydiag-hosted",1,2);
         active.set(true);
         common.log(4,"ydiag.hosted.start",null);
-        return ()->{active.set(false);tasks.close();};
+        return ()->{active.set(false);cancelExport();tasks.close();};
     }
+    private synchronized void cancelExport(){
+        AutoCloseable request=pendingExport;
+        pendingExport=null;
+        if(request!=null)try{request.close();}catch(Exception ignored){}
+    }
+
+    private void writeReport(android.net.Uri tree,String report) throws java.io.IOException {
+        if(!active.get())throw new java.io.InterruptedIOException("Diagnostic plugin stopped");
+        var root=services.openTree(application,tree).root();
+        var resolver=application.getContentResolver();
+        if(resolver.getPersistedUriPermissions().stream().noneMatch(grant->tree.equals(grant.getUri())&&grant.isWritePermission()))
+            throw new java.io.IOException("Directory write grant unavailable");
+        String name="YDiag-"+System.currentTimeMillis()+".txt";
+        var document=android.provider.DocumentsContract.createDocument(resolver,root,"text/plain",name);
+        if(document==null)throw new java.io.IOException("Could not create diagnostic report");
+        boolean complete=false;
+        try {
+            try(var output=resolver.openOutputStream(document,"w")){
+                if(output==null)throw new java.io.IOException("Could not open diagnostic report");
+                if(!active.get())throw new java.io.InterruptedIOException("Diagnostic plugin stopped");
+                output.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            complete=true;
+        } finally {
+            if(!complete)try{
+                android.provider.DocumentsContract.deleteDocument(resolver,document);
+            }catch(Exception ignored){ common.log(5,"ydiag.export_cleanup_failed",null); }
+        }
+    }
+
     private static List<String> parseTargets(String raw){
         var out=new LinkedHashSet<String>();
         for(String token:raw.split("[,;\\s]+")){
@@ -110,6 +142,46 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         LinearLayout card=ui.card(column);
         card.addView(previous);
         card.addView(refresh);
+        var latest=new java.util.concurrent.atomic.AtomicReference<String>();
+        var exportStatus=ui.summary("");
+        var export=ui.button(zh?"导出当前诊断报告":"Export current diagnostic report",()->{
+            String report=latest.get();
+            if(report==null || !active.get())return;
+            cancelExport();
+            try {
+                synchronized(this){
+                    pendingExport=services.requestTree(selection->{
+                        cancelExport();
+                        if(!active.get()||!column.isAttachedToWindow())return;
+                        if(selection.tree()==null||!selection.writable()){
+                            if(selection.tree()!=null)exportStatus.setText(zh?"目录没有写权限":"Folder write access unavailable");
+                            return;
+                        }
+                        exportStatus.setText(zh?"正在导出…":"Exporting…");
+                        try {
+                            tasks.submit(()->{
+                                try{
+                                    writeReport(selection.tree(),report);
+                                    column.post(()->{if(active.get())exportStatus.setText(zh?"诊断报告已保存":"Diagnostic report saved");});
+                                }catch(Exception error){
+                                    column.post(()->{if(active.get())exportStatus.setText(zh?"导出报告失败":"Could not export report");});
+                                }
+                                return null;
+                            });
+                        }catch(RuntimeException busy){exportStatus.setText(zh?"任务繁忙":"Task busy");}
+                    });
+                }
+            }catch(RuntimeException error){
+                exportStatus.setText(zh?"请在 YPlugs 为 YDiag 授权文件夹访问":"Grant YDiag folder access in YPlugs");
+            }
+        });
+        export.setEnabled(false);
+        card.addView(export);
+        card.addView(exportStatus);
+        column.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View view){}
+            public void onViewDetachedFromWindow(View view){cancelExport();}
+        });
         column.addView(status);
         Runnable read=()->{
             if(!active.get())return;
@@ -137,7 +209,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                             report.append('\n').append(log,0,Math.min(log.length(),48000-report.length()));
                         }
                         String result=report.toString();
-                        column.post(()->{if(active.get()){status.setText(result);refresh.setEnabled(true);previous.setEnabled(true);}});
+                        column.post(()->{if(active.get()){latest.set(result);status.setText(result);export.setEnabled(true);refresh.setEnabled(true);previous.setEnabled(true);}});
                     }catch(Exception e){
                         column.post(()->{if(active.get()){status.setText(zh?"读取失败":"Collection failed");refresh.setEnabled(true);previous.setEnabled(true);}});
                     }

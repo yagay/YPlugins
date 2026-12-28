@@ -6,6 +6,7 @@ import com.yagay.common.YHostedViews;
 import com.yagay.common.sdk.YCommon;
 import com.yagay.common.sdk.concurrent.YTaskScope;
 import com.yagay.common.sdk.plugin.hosted.*;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
 import java.util.*;
 import org.json.JSONObject;
@@ -17,8 +18,8 @@ public final class PowerPlugin implements YHostedPlugin {
     private YTaskScope worker;
 
     @Override
-    public AutoCloseable start(Context app, YCommon common) throws Exception {
-        services = common.services().require(YHostedServices.class);
+    public AutoCloseable start(Context app, YCommon common, YHostedPluginAccess access) throws Exception {
+        services = YHostedServices.forPlugin(common, access);
         profiles = new YHostedTargetProfiles(services.config("ypower", YHostedTargetProfiles.schema()),
                 PowerTarget.class.getName(), app.getPackageName());
         worker = new YTaskScope("ypower", 1, 16);

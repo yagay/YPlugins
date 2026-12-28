@@ -1,1 +1,16 @@
-{"id":"ytaskmanager","name":"YTaskManager","version":"2.0.2","versionCode":20002,"pluginApi":1,"minAndroid":31,"entry":"com.yagay.yplugins.ytaskmanager.TaskManagerPlugin"}
+{
+  "id": "ytaskmanager",
+  "name": "YTaskManager",
+  "version": "2.0.3",
+  "versionCode": 20003,
+  "pluginApi": 2,
+  "minAndroid": 31,
+  "entry": "com.yagay.yplugins.ytaskmanager.TaskManagerPlugin",
+  "capabilities": [
+    {
+      "id": "root",
+      "purpose": "Read process details and run confirmed process actions",
+      "required": false
+    }
+  ]
+}

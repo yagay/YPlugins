@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 
 class YDownloadMetadataFetcher(
@@ -35,7 +36,7 @@ class YDownloadMetadataFetcher(
                     )
                     .build()
 
-                client.newCall(head).execute().use { response ->
+                client.newScopedCall(head).execute().use { response ->
                     if (response.isSuccessful) {
                         return@runCatching response.toMetadata(url)
                     }
@@ -55,7 +56,7 @@ class YDownloadMetadataFetcher(
                     )
                     .build()
 
-                client.newCall(range).execute().use { response ->
+                client.newScopedCall(range).execute().use { response ->
                     if (!response.isSuccessful) {
                         error("HTTP " + response.code)
                     }
@@ -153,6 +154,9 @@ internal fun Request.Builder.applyHeaders(
     password: String?,
     customHeaders: Map<String, String> = emptyMap(),
 ): Request.Builder {
+    if (!referer.isNullOrBlank() || !cookies.isNullOrBlank() || !username.isNullOrBlank() || customHeaders.isNotEmpty()) {
+        tag(OriginBoundRequest::class.java, OriginBoundRequest)
+    }
     customHeaders.forEach { (name, value) ->
         if (
             name.isNotBlank() &&
@@ -183,3 +187,76 @@ internal fun Request.Builder.applyHeaders(
 
     return this
 }
+
+
+private object OriginBoundRequest
+
+internal fun OkHttpClient.newScopedCall(request: Request): okhttp3.Call {
+    if (request.tag(OriginBoundRequest::class.java) == null) return newCall(request)
+    check(request.url.isHttps) { "HTTPS required for origin-bound request headers" }
+    return newBuilder().followRedirects(false).followSslRedirects(false).build().newCall(request)
+}
+
+internal fun validRequestHeaderValue(value: String): Boolean =
+    value.length <= 16_384 && value.all { it == '\t' || it.code in 0x20..0x7e }
+
+private val reservedRequestHeaders = setOf(
+    "accept-encoding", "authorization", "connection", "content-length", "cookie", "expect",
+    "host", "if-match", "if-modified-since", "if-none-match", "if-range", "if-unmodified-since",
+    "keep-alive", "proxy-authorization", "proxy-connection", "range", "referer", "te", "trailer",
+    "transfer-encoding", "upgrade", "user-agent",
+)
+private val requestHeaderName = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+internal fun parseRequestHeaders(text: String): Map<String, String> {
+    require(text.length <= 32_768)
+    val parsed = linkedMapOf<String, String>()
+    val seen = hashSetOf<String>()
+    for (line in text.lineSequence()) {
+        if (line.isBlank()) continue
+        val separator = line.indexOf(':')
+        require(separator > 0 && parsed.size < 32)
+        val name = line.substring(0, separator).trim()
+        val value = line.substring(separator + 1).trim()
+        val key = name.lowercase(java.util.Locale.ROOT)
+        require(name.length <= 128 && requestHeaderName.matches(name) && key !in reservedRequestHeaders && seen.add(key))
+        require(value.isNotEmpty() && validRequestHeaderValue(value))
+        parsed[name] = value
+    }
+    return parsed
+}
+
+
+internal data class DownloadRequestHeaders(
+    val referer: String?,
+    val userAgent: String?,
+    val cookies: String?,
+    val username: String?,
+    val password: String?,
+    val custom: Map<String,String>,
+)
+
+internal fun validateDownloadRequestHeaders(
+    url: String,
+    backend: com.yagay.yplugins.ydownload.api.YDownloadBackend,
+    headers: DownloadRequestHeaders,
+): DownloadRequestHeaders {
+    val address = requireNotNull(url.toHttpUrlOrNull())
+    require(address.username.isEmpty() && address.password.isEmpty())
+    with(headers) {
+        require((username == null) == (password == null) && username?.contains(':') != true)
+        require(listOfNotNull(referer,userAgent,cookies,username,password).all(::validRequestHeaderValue))
+        if (referer != null) require(referer.toHttpUrlOrNull()?.let { it.username.isEmpty() && it.password.isEmpty() } == true)
+        if (referer != null || cookies != null || username != null || custom.isNotEmpty()) {
+            require(address.isHttps && backend == com.yagay.yplugins.ydownload.api.YDownloadBackend.Private)
+        }
+    }
+    return headers
+}
+
+internal fun com.yagay.yplugins.ydownload.api.YDownloadItem.canEditRequest(): Boolean =
+    downloadedBytes == 0L && chunks.isEmpty() && outputUri == null && systemId == null &&
+        (state == com.yagay.yplugins.ydownload.api.YDownloadState.Pending ||
+         state == com.yagay.yplugins.ydownload.api.YDownloadState.Scheduled ||
+         state == com.yagay.yplugins.ydownload.api.YDownloadState.Paused ||
+         state == com.yagay.yplugins.ydownload.api.YDownloadState.Failed)

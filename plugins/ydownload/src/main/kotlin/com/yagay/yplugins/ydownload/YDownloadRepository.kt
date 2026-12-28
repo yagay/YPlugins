@@ -146,6 +146,30 @@ class YDownloadRepository(
             mutex.withLock { queryOne(id) }
         }
 
+    internal suspend fun editRequest(id: String, request: DownloadRequestHeaders) =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val item = checkNotNull(queryOne(id))
+                check(item.canEditRequest()) { "Task already has download data" }
+                validateDownloadRequestHeaders(item.url,item.backend,request)
+                val values = ContentValues().apply {
+                    put(COL_REFERER,seal(id,"referer",request.referer))
+                    put(COL_USER_AGENT,request.userAgent)
+                    put(COL_COOKIES,seal(id,"cookies",request.cookies))
+                    put(COL_USERNAME,seal(id,"username",request.username))
+                    put(COL_PASSWORD,seal(id,"password",request.password))
+                    put(COL_CUSTOM_HEADERS,seal(id,"headers",encodeHeaders(request.custom)))
+                    put(COL_TOTAL_BYTES,-1L)
+                    put(COL_MIME_TYPE,"")
+                    put(COL_SUPPORTS_RANGES,0)
+                    put(COL_RETRY_COUNT,0)
+                    putNull(COL_ERROR)
+                }
+                check(helper.writableDatabase.update(TABLE,values,"$COL_ID = ?",arrayOf(id)) == 1)
+                mutableItems.value = queryAll()
+            }
+        }
+
     suspend fun setBackend(
         id: String,
         backend: YDownloadBackend,

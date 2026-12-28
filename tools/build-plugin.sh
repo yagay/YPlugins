@@ -16,7 +16,7 @@ test -f "$dir/manifest.json"
 python3 - "$dir/manifest.json" "$id" <<'PY'
 import json,sys
 m=json.load(open(sys.argv[1]))
-assert m['id']==sys.argv[2] and m['pluginApi']==1 and m['versionCode']>0
+assert m['id']==sys.argv[2] and m['pluginApi']==2 and isinstance(m['capabilities'], list) and m['versionCode']>0
 PY
 out="build/$id"
 mkdir -p "$out/classes" "$out/dex"

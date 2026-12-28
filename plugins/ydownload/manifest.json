@@ -1,1 +1,26 @@
-{"id":"ydownload","name":"YDownload","version":"2.0.0","versionCode":20000,"pluginApi":1,"minAndroid":31,"entry":"com.yagay.yplugins.ydownload.DownloadPlugin"}
+{
+  "id": "ydownload",
+  "name": "YDownload",
+  "version": "2.0.2",
+  "versionCode": 20002,
+  "pluginApi": 2,
+  "minAndroid": 31,
+  "entry": "com.yagay.yplugins.ydownload.DownloadPlugin",
+  "capabilities": [
+    {
+      "id": "internet",
+      "purpose": "Retrieve user-selected download URLs",
+      "required": true
+    },
+    {
+      "id": "documents",
+      "purpose": "Select a download directory",
+      "required": false
+    },
+    {
+      "id": "background_work",
+      "purpose": "Run and resume queued downloads",
+      "required": true
+    }
+  ]
+}

@@ -45,6 +45,7 @@ class YDownloadEngine(
     private val settings: YDownloadSettingsRepository,
     private val client: OkHttpClient,
     private val logger: TransferLog,
+    private val canAccessDocuments: () -> Boolean,
     private val patchSettings: () -> YDownloadSystemPatchSettings,
 ) {
     private val appContext =
@@ -77,9 +78,40 @@ class YDownloadEngine(
             patchSettings = patchSettings,
         )
 
+    suspend fun awaitQueue(): Boolean {
+        delay(5_500)
+        return kotlinx.coroutines.withTimeoutOrNull(8 * 60_000L) {
+            while (activeJobs.values.any { it.isActive }) delay(1_000)
+            true
+        } ?: false
+    }
+
     suspend fun close() {
         activeCalls.values.forEach { calls -> calls.toList().forEach { it.cancel() } }
         scope.coroutineContext[Job]?.cancelAndJoin()
+    }
+
+    suspend fun stopDelegatedDownloads() {
+        var failed = false
+        for (item in repository.restartable()) {
+            if (item.backend != YDownloadBackend.System || item.systemId == null) continue
+            if (!systemBridge.pause(item)) {
+                if (!systemBridge.cancel(item)) {
+                    failed = true
+                    continue
+                }
+                repository.clearSystemDownload(item.id)
+            }
+            repository.updateState(item.id, YDownloadState.Pending, queued = false)
+        }
+        check(!failed) { "Some system downloads could not be stopped" }
+    }
+
+    internal suspend fun editRequest(id: String, request: DownloadRequestHeaders) {
+        startMutex.withLock {
+            check(activeJobs[id]?.isActive != true)
+            repository.editRequest(id,request)
+        }
     }
 
     fun start(id: String) {
@@ -328,6 +360,10 @@ class YDownloadEngine(
                 queued = false,
             )
 
+            val currentOutput = item.outputUri?.let(Uri::parse)
+            if (currentOutput != null && DocumentsContract.isDocumentUri(appContext, currentOutput)) {
+                check(canAccessDocuments()) { "Grant the plugin folder access in YPlugs" }
+            }
             val outputUri =
                 item.outputUri
                     ?.let(Uri::parse)
@@ -498,7 +534,7 @@ class YDownloadEngine(
         }
 
         val call =
-            client.newCall(requestBuilder.build())
+            client.newScopedCall(requestBuilder.build())
         registerCall(id, call)
         try {
             call.execute().use { response ->
@@ -722,7 +758,7 @@ class YDownloadEngine(
                             item.customHeaders,
                         )
                 val call =
-                    client.newCall(builder.build())
+                    client.newScopedCall(builder.build())
                 registerCall(id, call)
                 try {
                     call.execute().use { response ->
@@ -1089,6 +1125,7 @@ class YDownloadEngine(
             item.destinationTreeUri
                 ?: settings.settings.value.defaultTreeUri
         if (!customTree.isNullOrBlank()) {
+            check(canAccessDocuments()) { "Grant the plugin folder access in YPlugs" }
             val treeUri = Uri.parse(customTree)
             val parent =
                 DocumentsContract.buildDocumentUriUsingTree(

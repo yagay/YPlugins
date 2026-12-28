@@ -37,7 +37,9 @@ GPU/network details, full system history and remaining original UI still need
 porting; this is marked partial in the migration audit.
 
 For local SDK preparation set `YCOMMON_HOSTED_CLASSPATH` to a new directory
-and run `bash tools/prepare-sdk.sh` with Android SDK and Gradle installed.
+and set `YCOMMON_HOST_PROJECT` to the matching YPlugs checkout. Run
+`bash tools/prepare-sdk.sh` with Android SDK and Gradle installed. The export
+comes from the actual host and the two Common lock files must match.
 CI caches this verified complete classpath by the exact Common lock; normal
 updates to one plugin reuse it and rebuild only that plugin. SDK lock or
 compiler changes rebuild every active plugin. No other plugin version is

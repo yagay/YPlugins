@@ -10,8 +10,8 @@ import com.yagay.common.sdk.plugin.YPluginProtocol;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetContext;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
-import com.yagay.hook.CommonRootCommand;
 import java.util.*;
 
 /** Hosted YEntryCleaner plugin. Root component actions and system_server scope are opt-in. */
@@ -22,8 +22,8 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
     private YTaskScope worker;
 
     @Override
-    public AutoCloseable start(Context application, YCommon common) throws Exception {
-        services = common.services().require(YHostedServices.class);
+    public AutoCloseable start(Context application, YCommon common, YHostedPluginAccess access) throws Exception {
+        services = YHostedServices.forPlugin(common, access);
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("enabled", false);
         schema.put("stateGuard", false);
@@ -148,7 +148,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                 status.setText(zh ? "执行中…" : "Running…");
                 try {
                     worker.submit(() -> {
-                        var res = CommonRootCommand.run(cmd, 8, 16384, false);
+                        var res = services.runRoot(cmd, 8, 16384, false);
                         status.post(() -> status.setText((res.ok() ? (zh ? "已完成: " : "Done: ") : (zh ? "失败: " : "Failed: ")) + res.status()));
                         return null;
                     });

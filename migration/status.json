@@ -1,11 +1,11 @@
 {
   "ydiag": {
     "state": "partial",
-    "remaining": "Monitoring sessions, Perfetto, deep root, network/file/stack tracing and target-event export; basic target lifecycle/intent/WebView hooks implemented, device verification pending"
+    "remaining": "Monitoring sessions, Perfetto, deep root, network/file/stack tracing and target-event export; basic target lifecycle/intent/WebView hooks and user-triggered SAF export of host diagnostics implemented, device verification pending"
   },
   "ydownload": {
     "state": "partial",
-    "remaining": "Original SQLite transfer repository, HTTP metadata, segmented/resumable engine, system backend, queue, retry, SHA256, Common native task/settings UI and SAF selection ported. Remaining: host foreground service/background scheduler, original advanced request editor, external download interception, cross-app system DownloadManager policy and device validation."
+    "remaining": "Original SQLite transfer repository, HTTP metadata, segmented/resumable engine, system backend, queue, retry, SHA256, Common native task/settings UI, advanced request editor for new tasks and tasks without partial output and SAF selection ported. Remaining: host foreground service/background scheduler, device validation of authenticated requests and request edits, external download interception, cross-app system DownloadManager policy and device validation."
   },
   "yentrycleaner": {
     "state": "partial",
@@ -13,7 +13,7 @@
   },
   "yfiles": {
     "state": "partial",
-    "remaining": "Original remote file providers, full copy/move/transfer, bookmarks, archives, root and Shizuku operations, picker target hooks. Common SAF persistent tree selection, embedded browse, folder creation, rename, delete and open implemented; device verification pending."
+    "remaining": "Original remote file providers, directory merge/replace policies and non-ZIP archive formats, root and Shizuku operations, picker target hooks. Common SAF persistent tree selection, directory bookmarks, provider-supported same-tree copy/move, cross-tree file and directory transfers with keep-both, skip, and staged replacement for individual files, staged ZIP creation and ZIP browsing and bounded ZIP extraction, embedded browse, folder creation, rename, delete and open implemented; device verification pending."
   },
   "yfloat": {
     "state": "partial",
@@ -29,11 +29,11 @@
   },
   "ynotify": {
     "state": "partial",
-    "remaining": "Original revision/instance database migration, conversation and custom RemoteViews parsing, app rules and Toast/dialog/accessibility hooks. Common host notification capture, opt-in local encrypted history, search, retention and embedded page implemented; device verification pending."
+    "remaining": "Original revision/instance database migration, conversation and custom RemoteViews parsing, Toast/dialog/accessibility hooks. Common host notification capture, opt-in local encrypted history, per-app ignore/metadata rules and legacy rule XML import, search, retention and embedded page implemented; device verification pending."
   },
   "yparam": {
     "state": "partial",
-    "remaining": "Original environment hooks, all 26 fields, device baseline readout, quick presets and installed-app picker now hosted via Common target profiles and native UI. Legacy profile import, per-field UX and device verification remaining."
+    "remaining": "Original environment hooks, all 26 fields, device baseline readout, quick presets and installed-app picker now hosted via Common target profiles and native UI. Legacy multi-profile migration, per-field UX and device verification remaining. Single-app legacy JSON can be loaded into the editor for review."
   },
   "ypower": {
     "state": "partial",

@@ -1,1 +1,21 @@
-{"id":"yentrycleaner","name":"YEntryCleaner","version":"2.0.0","versionCode":20000,"pluginApi":1,"minAndroid":31,"entry":"com.yagay.yplugins.yentrycleaner.EntryCleanerPlugin"}
+{
+  "id": "yentrycleaner",
+  "name": "YEntryCleaner",
+  "version": "2.0.1",
+  "versionCode": 20001,
+  "pluginApi": 2,
+  "minAndroid": 31,
+  "entry": "com.yagay.yplugins.yentrycleaner.EntryCleanerPlugin",
+  "capabilities": [
+    {
+      "id": "target_process",
+      "purpose": "Enable configured component integration",
+      "required": false
+    },
+    {
+      "id": "root",
+      "purpose": "Manage user-selected component states",
+      "required": false
+    }
+  ]
+}

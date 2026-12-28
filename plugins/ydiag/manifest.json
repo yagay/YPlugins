@@ -1,1 +1,21 @@
-{"id":"ydiag","name":"YDiag","version":"2.0.5","versionCode":20005,"pluginApi":1,"minAndroid":31,"entry":"com.yagay.yplugins.ydiag.DiagnosticPlugin"}
+{
+  "id": "ydiag",
+  "name": "YDiag",
+  "version": "2.0.7",
+  "versionCode": 20007,
+  "pluginApi": 2,
+  "minAndroid": 31,
+  "entry": "com.yagay.yplugins.ydiag.DiagnosticPlugin",
+  "capabilities": [
+    {
+      "id": "target_process",
+      "purpose": "Observe configured diagnostic targets",
+      "required": false
+    },
+    {
+      "id": "documents",
+      "purpose": "Save a user-requested diagnostic report to a selected folder",
+      "required": false
+    }
+  ]
+}

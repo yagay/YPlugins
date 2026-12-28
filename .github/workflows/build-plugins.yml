@@ -12,6 +12,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check out the YPlugs host
+        id: host
+        run: |
+          git clone --depth 1 --branch main https://github.com/yagay/YPlugs.git "$RUNNER_TEMP/YPlugs"
+          echo "commit=$(git -C "$RUNNER_TEMP/YPlugs" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -29,10 +34,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/hosted-sdk-cache
-          key: hosted-full-${{ runner.os }}-${{ hashFiles('ycommon.lock.json') }}
+          key: yplugs-hosted-full-${{ runner.os }}-${{ steps.host.outputs.commit }}-${{ hashFiles('ycommon.lock.json') }}
       - name: Prepare or reuse locked Common SDK
         run: |
           set -euo pipefail
+          export YCOMMON_HOST_PROJECT="$RUNNER_TEMP/YPlugs"
           export YCOMMON_HOSTED_CLASSPATH="$RUNNER_TEMP/hosted-sdk-cache"
           bash tools/prepare-sdk.sh
           echo "YCOMMON_HOSTED_CLASSPATH=$YCOMMON_HOSTED_CLASSPATH" >> "$GITHUB_ENV"
@@ -81,6 +87,7 @@ jobs:
           path: |
             ${{ runner.temp }}/hosted-sdk-cache/classpath.tsv
             ${{ runner.temp }}/hosted-sdk-cache/sdk.*
+            ${{ runner.temp }}/hosted-sdk-cache/host.commit
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

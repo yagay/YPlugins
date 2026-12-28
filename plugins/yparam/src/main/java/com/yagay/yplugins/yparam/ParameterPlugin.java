@@ -7,6 +7,7 @@ import com.yagay.common.sdk.YCommon;
 import com.yagay.common.YHostedViews;
 import com.yagay.common.sdk.plugin.hosted.*;
 import com.yagay.common.sdk.concurrent.YTaskScope;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
 import java.util.*;
 import org.json.JSONObject;
@@ -15,8 +16,8 @@ public final class ParameterPlugin implements YHostedPlugin {
     private YHostedTargetProfiles profiles;
     private YHostedServices services;
     private YTaskScope worker;
-    @Override public AutoCloseable start(Context app,YCommon common)throws Exception{
-        services=common.services().require(YHostedServices.class);
+    @Override public AutoCloseable start(Context app,YCommon common, YHostedPluginAccess access)throws Exception{
+        services=YHostedServices.forPlugin(common, access);
         profiles=new YHostedTargetProfiles(services.config("yparam",YHostedTargetProfiles.schema()),EnvironmentTarget.class.getName(),app.getPackageName());
         worker=new YTaskScope("yparam",1,16);
         return ()->worker.close();
@@ -107,6 +108,34 @@ public final class ParameterPlugin implements YHostedPlugin {
         presetCard.addView(ui.button(zh?"大字体 (1.25x)":"Large font (1.25x)",applyLargeFont));
         var fields=ui.card(page);
         for(Field f:FIELDS){fields.addView(ui.label(zh?f.label():f.english()));var input=ui.search(zh?"留空=默认":"Blank = default");values.put(f,input);fields.addView(input);}
+        group.addView(ui.button(zh?"\u5bfc\u5165\u65e7\u914d\u7f6e JSON":"Import legacy profile JSON",()->{
+            var input=ui.search(zh?"\u7c98\u8d34\u65e7\u7248\u5355\u5e94\u7528\u914d\u7f6e":"Paste a legacy single-app profile");
+            input.setSingleLine(false);
+            input.setMinLines(4);
+            ui.dialog(zh?"\u5bfc\u5165\u65e7\u914d\u7f6e":"Import legacy profile","")
+                .setView(input)
+                .setPositiveButton(android.R.string.ok,(dialog,which)->{
+                    try {
+                        String raw=input.getText().toString().trim();
+                        if (raw.length()>32_768) throw new IllegalArgumentException("profile too large");
+                        var legacy=new JSONObject(raw);
+                        var imported=new LinkedHashMap<Field,String>();
+                        for (Field field:FIELDS) {
+                            if (field.key().equals("allowScreenshots") || !legacy.has(field.key()) || legacy.isNull(field.key()))
+                                continue;
+                            Object entry=legacy.get(field.key());
+                            if (!(entry instanceof String || entry instanceof Number || entry instanceof Boolean))
+                                throw new IllegalArgumentException("invalid field: "+field.key());
+                            imported.put(field,entry.toString());
+                        }
+                        if (imported.isEmpty()) throw new IllegalArgumentException("no recognized fields");
+                        imported.forEach((field,value)->values.get(field).setText(value));
+                        status.setText(zh?"\u5df2\u586b\u5165\u65e7\u914d\u7f6e\uff0c\u8bf7\u9009\u62e9\u76ee\u6807\u5e94\u7528\u5e76\u68c0\u67e5\u540e\u4fdd\u5b58":"Review imported fields and save for the selected target");
+                    } catch (Exception e) {
+                        status.setText(zh?"\u65e7\u914d\u7f6e\u683c\u5f0f\u65e0\u6548":"Invalid legacy profile");
+                    }
+                }).show();
+        }));
         Runnable load=()->{
             try{
                 JSONObject j=new JSONObject(profiles.profiles().getOrDefault(target.getText().toString().trim(),"{}"));

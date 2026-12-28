@@ -10,6 +10,7 @@ import com.yagay.common.sdk.config.YConfigStore;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetContext;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
 import java.util.*;
 
@@ -20,8 +21,8 @@ public final class NfcPlugin implements YHostedPlugin {
     private YTaskScope worker;
 
     @Override
-    public AutoCloseable start(Context application, YCommon common) throws Exception {
-        services = common.services().require(YHostedServices.class);
+    public AutoCloseable start(Context application, YCommon common, YHostedPluginAccess access) throws Exception {
+        services = YHostedServices.forPlugin(common, access);
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("enabled", false);
         schema.put("hceOnly", false);

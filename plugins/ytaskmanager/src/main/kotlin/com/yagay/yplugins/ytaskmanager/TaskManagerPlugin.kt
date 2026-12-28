@@ -12,6 +12,7 @@ import com.yagay.common.sdk.YCommon
 import com.yagay.common.sdk.concurrent.YTaskScope
 import com.yagay.common.sdk.config.YConfigStore
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess
 import com.yagay.common.services.hosted.YHostedServices
 import com.yagay.common.services.device.YDeviceTelemetry
 import com.yagay.hook.CommonRootCommand
@@ -28,9 +29,9 @@ class TaskManagerPlugin : YHostedPlugin {
     private val active = AtomicBoolean()
     private val cpu = ProcessCpuEstimator()
     private lateinit var telemetry: YDeviceTelemetry
-    override fun start(application: Context, common: YCommon): AutoCloseable {
+    override fun start(application: Context, common: YCommon, access: YHostedPluginAccess): AutoCloseable {
         this.common = common
-        services = common.services().require(YHostedServices::class.java)
+        services = YHostedServices.forPlugin(common, access)
         config = services.config("ytaskmanager", mapOf("sort" to "memory", "page" to 0, "auto" to true))
         telemetry = YDeviceTelemetry(application,services)
         worker = YTaskScope("ytaskmanager", 1, 2)
@@ -40,7 +41,7 @@ class TaskManagerPlugin : YHostedPlugin {
     private fun rootReady() = services.permissions().root() == "authorized"
     private fun processes(): List<Row> {
         if (!rootReady()) return emptyList()
-        val list = CommonRootCommand.run("ps -A -o PID,PPID,UID,RSS,NAME", 6, 512 * 1024, false)
+        val list = services.runRoot("ps -A -o PID,PPID,UID,RSS,NAME", 6, 512 * 1024, false)
         if (!list.ok()) error("process listing unavailable: ${list.status()}")
         if (list.truncated()) common.log(5, "ytaskmanager.ps_truncated", null)
         val rows = list.output().lineSequence().drop(1).mapNotNull { line ->
@@ -54,7 +55,7 @@ class TaskManagerPlugin : YHostedPlugin {
         if (pids.isEmpty()) return rows
         val script = "getconf CLK_TCK 2>/dev/null || echo 100; for p in " +
             pids.joinToString(" ") + "; do cat /proc/\$p/stat 2>/dev/null; done"
-        val result = CommonRootCommand.run(script, 8, 256 * 1024, false)
+        val result = services.runRoot(script, 8, 256 * 1024, false)
         if (!result.ok()) return rows
         val lines = result.output().lineSequence().toList()
         val hz = lines.firstOrNull()?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: 100L
@@ -213,7 +214,7 @@ class TaskManagerPlugin : YHostedPlugin {
                     .setPositiveButton(android.R.string.ok) { _, _ ->
                         if (active.get() && rootReady()) runCatching {
                             worker.submit {
-                                val result = CommonRootCommand.stopPackage(pkg, setOf(pkg), true)
+                                val result = services.stopPackage(pkg, setOf(pkg), true)
                                 common.log(4, "ytaskmanager.force_stop_" + result.status().name, null)
                                 page.post { if (active.get()) { status.text = result.status().name; collect() } }
                                 null

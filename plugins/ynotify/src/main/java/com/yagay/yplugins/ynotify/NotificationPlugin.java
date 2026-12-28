@@ -8,6 +8,7 @@ import com.yagay.common.sdk.concurrent.YTaskScope;
 import com.yagay.common.sdk.config.YConfigStore;
 import com.yagay.common.sdk.plugin.YPluginProtocol;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
+import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -25,10 +26,11 @@ public final class NotificationPlugin implements YHostedPlugin {
     private volatile AutoCloseable capture;
     private final java.util.concurrent.atomic.AtomicLong captureEpoch=new java.util.concurrent.atomic.AtomicLong();
     private volatile int retention=90;
-    @Override public AutoCloseable start(Context application,YCommon common)throws Exception{
+    @Override public AutoCloseable start(Context application,YCommon common, YHostedPluginAccess access)throws Exception{
         this.common=common;
-        services=common.services().require(YHostedServices.class);
-        config=services.config("ynotify",Map.of("capture",false,"allApps",false,"packages","","content",false,"retention",90));
+        services=YHostedServices.forPlugin(common, access);
+        config=services.config("ynotify",Map.of("capture",false,"allApps",false,"packages","","content",false,"retention",90,
+            "ignoredPackages","","redactedPackages",""));
         history=new NotificationHistory(application);
         worker=new YTaskScope("ynotify",1,256);
         active.set(true);
@@ -56,18 +58,123 @@ public final class NotificationPlugin implements YHostedPlugin {
         var v=config.snapshot().values();
         retention=v.integer("retention",90);
         if(!active.get()||!v.flag("capture",false))return;
+        var rules = new NotificationAppRules(packages(v.text("ignoredPackages","")),packages(v.text("redactedPackages","")));
         long epoch=captureEpoch.get();
-        capture=services.notificationFeed().subscribe(packages(v.text("packages","")),v.flag("allApps",false),v.flag("content",false),entry->{
+        capture=services.subscribeNotifications(packages(v.text("packages","")),v.flag("allApps",false),v.flag("content",false),entry->{
             if(!active.get()||captureEpoch.get()!=epoch)return;
+            var allowed = rules.apply(entry);
+            if(allowed == null)return;
             try{worker.submit(()->{
                 if(active.get()&&captureEpoch.get()==epoch){
-                    try{history.add(entry,retention);}
+                    try{history.add(allowed,retention);}
                     catch(Exception e){dropped.incrementAndGet();common.log(5,"ynotify.history_write_failed",null);}
                 }
                 return null;
             });}catch(RuntimeException busy){dropped.incrementAndGet();}
         });
     }
+    private void editAppRule(YHostedViews ui, View page, android.widget.TextView status,
+                             String pkg, boolean zh, Runnable refresh) {
+        if (!YPluginProtocol.validPackage(pkg)) {
+            status.setText(zh?"请输入有效的应用包名":"Enter a valid application package");
+            return;
+        }
+        var snapshot = config.snapshot().values();
+        var controls = ui.page();
+        var ignore = ui.switchControl(zh?"暂停采集此应用":"Pause capture for this app",
+            packages(snapshot.text("ignoredPackages","")).contains(pkg));
+        var redact = ui.switchControl(zh?"仅保留通知元数据":"Keep metadata only",
+            packages(snapshot.text("redactedPackages","")).contains(pkg));
+        redact.setEnabled(!ignore.isChecked());
+        ignore.setOnCheckedChangeListener((button,checked)->redact.setEnabled(!checked));
+        controls.addView(ignore);
+        controls.addView(redact);
+        ui.dialog(pkg,"").setView(controls)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok,(dialog,which)->{
+                boolean ignored = ignore.isChecked(), metadataOnly = redact.isChecked();
+                try {
+                    worker.submit(()->{
+                        try {
+                            if (!active.get()) return null;
+                            var old = config.refresh();
+                            var ignoredSet = packages(old.values().text("ignoredPackages",""));
+                            var redactedSet = packages(old.values().text("redactedPackages",""));
+                            if (ignored) ignoredSet.add(pkg); else ignoredSet.remove(pkg);
+                            if (metadataOnly) redactedSet.add(pkg); else redactedSet.remove(pkg);
+                            String ignoredText = String.join(",",ignoredSet);
+                            String redactedText = String.join(",",redactedSet);
+                            if (ignoredSet.size()>512 || redactedSet.size()>512 || ignoredText.length()>8192 || redactedText.length()>8192)
+                                throw new IllegalArgumentException("app rule limit");
+                            if (config.patch(old.revision(),Map.of("ignoredPackages",ignoredText,"redactedPackages",redactedText))
+                                == YConfigStore.Result.STALE) throw new IllegalStateException("settings changed");
+                            applyCapture();
+                            page.post(refresh);
+                        } catch (Exception e) {
+                            page.post(()->status.setText(zh?"无法保存应用规则":"Could not save app rule"));
+                        }
+                        return null;
+                    });
+                } catch (RuntimeException busy) {
+                    status.setText(zh?"任务繁忙":"Busy");
+                }
+            }).show();
+    }
+
+    private void importAppRules(YHostedViews ui, View page, android.widget.TextView status,
+                                boolean zh, Runnable refresh) {
+        var input = ui.search("capture_policy.xml");
+        input.setSingleLine(false);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(LegacyNotificationRules.MAX_XML + 1)});
+        input.setSaveEnabled(false);
+        ui.dialog(zh?"导入旧版采集规则":"Import legacy capture rules",
+                zh?"粘贴旧版 capture_policy.xml 的内容。":"Paste the old capture_policy.xml contents.")
+            .setView(input).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok,(dialog,button)->{
+                final NotificationAppRules incoming;
+                try {
+                    incoming = LegacyNotificationRules.parse(input.getText().toString());
+                } catch (Exception bad) {
+                    status.setText(zh?"旧版采集规则格式无效":"Invalid legacy capture rules");
+                    return;
+                }
+                String summary = (zh?"暂停采集：":"Paused: ") + incoming.ignored().size()
+                    + "\n" + (zh?"仅保留元数据：":"Metadata only: ") + incoming.metadataOnly().size()
+                    + "\n" + (zh?"导入规则将合并到当前规则。":"Imported rules will be merged with current rules.");
+                ui.dialog(zh?"确认导入":"Confirm import",summary)
+                    .setNegativeButton(android.R.string.cancel,null)
+                    .setPositiveButton(android.R.string.ok,(confirm,which)->{
+                        try {
+                            worker.submit(()->{
+                                try {
+                                    if (!active.get()) return null;
+                                    var old = config.refresh();
+                                    var ignored = packages(old.values().text("ignoredPackages",""));
+                                    var redacted = packages(old.values().text("redactedPackages",""));
+                                    ignored.addAll(incoming.ignored());
+                                    redacted.addAll(incoming.metadataOnly());
+                                    String ignoredText = String.join(",",ignored);
+                                    String redactedText = String.join(",",redacted);
+                                    if (ignored.size()>512 || redacted.size()>512 ||
+                                        ignoredText.length()>8192 || redactedText.length()>8192)
+                                        throw new IllegalArgumentException("app rule limit");
+                                    if (config.patch(old.revision(),Map.of("ignoredPackages",ignoredText,"redactedPackages",redactedText))
+                                        == YConfigStore.Result.STALE) throw new IllegalStateException("settings changed");
+                                    applyCapture();
+                                    page.post(refresh);
+                                } catch (Exception error) {
+                                    page.post(()->status.setText(zh?"无法导入应用规则":"Could not import app rules"));
+                                }
+                                return null;
+                            });
+                        } catch (RuntimeException busy) {
+                            status.setText(zh?"任务繁忙":"Busy");
+                        }
+                    }).show();
+            }).show();
+    }
+
     private static String preview(String text){return text.length()>180?text.substring(0,180)+"…":text;}
     @Override public View createPage(Context context){
         boolean zh=context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
@@ -115,6 +222,8 @@ public final class NotificationPlugin implements YHostedPlugin {
                 return null;
             });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
         };
+        group.addView(ui.button(zh?"导入旧版应用规则":"Import legacy app rules",()->
+            importAppRules(ui,page,status,zh,refresh)));
         group.addView(ui.button(zh?"保存采集设置":"Save capture settings",()->{
             boolean on=enabled.isChecked(),any=all.isChecked(),body=content.isChecked();
             int keep=days.get(retentionPicker.getSelectedItemPosition());
@@ -163,7 +272,9 @@ public final class NotificationPlugin implements YHostedPlugin {
             if(pos<0||pos>=rows.size())return;
             var row=rows.get(pos);
             ui.dialog(row.pkg(),new Date(row.time())+"\n"+row.event()+" / "+row.category()+"\n\n"+row.title()+"\n"+row.text())
-                .setPositiveButton(android.R.string.ok,null).show();
+                .setPositiveButton(android.R.string.ok,null)
+                .setNeutralButton(zh?"应用采集规则":"App capture rule",(dialog,which)->
+                    editAppRule(ui,page,status,row.pkg(),zh,refresh)).show();
         });
         page.post(refresh);
         return page;
