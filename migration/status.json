@@ -28,8 +28,8 @@
     "remaining": "NFC target policy, card state and system process hooks"
   },
   "ynotify": {
-    "state": "reference",
-    "remaining": "Notification content history, filters, database migrations, Toast hooks"
+    "state": "partial",
+    "remaining": "Original revision/instance database migration, conversation and custom RemoteViews parsing, app rules and Toast/dialog/accessibility hooks. Common host notification capture, opt-in local encrypted history, search, retention and embedded page implemented; device verification pending."
   },
   "yparam": {
     "state": "reference",

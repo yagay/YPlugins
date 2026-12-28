@@ -2,7 +2,7 @@
   "id": "ynotify",
   "name": "YNotify",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "migrationState": "PARTIAL_HOSTED",
   "legacyRuntimeClass": "com.yagay.YNotify.YNotifyRuntime",
   "legacyHookClasses": [
     {

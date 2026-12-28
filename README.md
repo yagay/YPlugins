@@ -1,7 +1,7 @@
 # YPlugins
 Independent business plugins for the YCommon hosted SDK and YPlugs. No independent Android/LSPosed entry. The old YSuite framework is **not** part of the new build. The eleven imported pinned source trees under `plugins/*/feature` (and related source assets) are migration references, not enabled plugins.
 
-The active build discovers only `plugins/<id>/manifest.json` and `plugins/<id>/src/main/java`. It compiles changed plugins to independent single-DEX payloads. YDiag and YTaskManager are active partial ports. YDiag provides a native diagnostic page and basic target lifecycle, Intent and WebView observation via Common. Perfetto, monitoring sessions and other deep options are not yet ported. Nine other plugin directories still contain reference source only. Do not publish incomplete ports as replacements.
+The active build discovers only `plugins/<id>/manifest.json` and `plugins/<id>/src/main/java`. It compiles changed plugins to independent single-DEX payloads. YDiag, YTaskManager and YNotify are active partial ports. YDiag provides a native diagnostic page and basic target lifecycle, Intent and WebView observation via Common. Perfetto, monitoring sessions and other deep options are not yet ported. Eight other plugin directories still contain reference source only. Do not publish incomplete ports as replacements.
 
 Bundle format: signed ZIP containing manifest.json, classes.dex and signature.sig; V2 optionally contains resources.apk, assets/ and ARM64 native libraries; signature uses the same RSA/EC signer as the host APK. Use tools/SignPlugin.java with a local PKCS12 key, not a checked-in credential. CI creates unsigned payloads only, not installable signed packages. See YCommon YHostedBundle and YHostedPlugin interfaces. No business plugin uses libxposed directly in the new build.
 
@@ -46,3 +46,5 @@ changed by a business plugin-only update.
 All active native plugin pages now use Common's YHostedViews, whose theme,
 cards, controls, dialogs, search and list styling come from common-ui.
 This is checked separately from build success and business completeness.
+
+YNotify uses the host-owned notification listener through the Common opt-in feed. Capture and content are disabled by default; content uses Common Android Keystore encryption. The embedded history has package filters, paging, explicit retention and clearing. Original Toast/UI events, revision repair and legacy database migration remain incomplete.
