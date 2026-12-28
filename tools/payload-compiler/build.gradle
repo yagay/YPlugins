@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.library' version '9.2.1'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
+}
+def payload = file(providers.gradleProperty('payloadDir').get())
+def sdk = file(providers.gradleProperty('hostedClasspath').get())
+android {
+    namespace 'com.yagay.yplugins.payload'
+    compileSdk { version = release(37) { minorApiLevel = 0 } }
+    defaultConfig { minSdk 31 }
+    buildFeatures { compose true; buildConfig false; androidResources false }
+    sourceSets {
+        main {
+            java.srcDirs = [new File(payload,'src/main/java')]
+            kotlin.directories.add(new File(payload,'src/main/kotlin').absolutePath)
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    compileOnly fileTree(dir: sdk, include: ['*.jar'])
+}

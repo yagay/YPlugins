@@ -41,7 +41,9 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                         StringBuilder report=new StringBuilder(common.diagnostics().toString()).append('\n');
                         report.append("Host permission state: ").append(services.permissions()).append('\n');
                         report.append("Host event count: ").append(services.events().since(0).events().size()).append('\n');
-                        for(String log:common.collectLogTails().values()){
+                        var tails=common.collectLogTails().values();
+                        report.append("Issue categories: ").append(IssueSummary.summarize(tails)).append('\n');
+                        for(String log:tails){
                             if(report.length()>=48000)break;
                             report.append('\n').append(log,0,Math.min(log.length(),48000-report.length()));
                         }

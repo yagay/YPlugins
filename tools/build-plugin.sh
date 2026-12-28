@@ -11,7 +11,7 @@ IFS=: read -r -a jars <<< "$classpath"
 d8cp=()
 for jar in "${jars[@]}"; do d8cp+=(--classpath "$jar"); done
 dir="plugins/$id"
-test -d "$dir/src/main/java"
+test -d "$dir/src/main/java" || test -d "$dir/src/main/kotlin"
 test -f "$dir/manifest.json"
 python3 - "$dir/manifest.json" "$id" <<'PY'
 import json,sys
@@ -22,13 +22,31 @@ out="build/$id"
 mkdir -p "$out/classes" "$out/dex"
 rm -rf "$out/classes" "$out/dex"
 mkdir -p "$out/classes" "$out/dex"
-find "$dir/src/main/java" -type f -name '*.java' | sort > "$out/sources"
-test -s "$out/sources"
-if grep -REn "com\.yagay\.suite|io\.github\.libxposed|de\.robv\.android\.xposed" "$dir/src/main/java"; then
+# Native resources and native libraries are not supported by the current DEX bundle format.
+for extra in res assets jniLibs; do
+    if [[ -d "$dir/src/main/$extra" ]]; then
+        echo "Hosted resource/native contract not implemented: $extra" >&2; exit 1
+    fi
+done
+sources=()
+for lang in java kotlin; do
+    if [[ -d "$dir/src/main/$lang" ]]; then sources+=("$dir/src/main/$lang"); fi
+done
+if grep -REn 'com\.yagay\.(suite|ysuite|yui)\.|io\.github\.libxposed|de\.robv\.android\.xposed' "${sources[@]}"; then
     echo "Old host or raw framework reference forbidden" >&2; exit 1
 fi
-javac --release 17 -classpath "$ANDROID_JAR:$classpath" -d "$out/classes" @"$out/sources"
-jar cf "$out/plugin.jar" -C "$out/classes" .
+if [[ -d "$dir/src/main/kotlin" ]]; then
+    gradle -p tools/payload-compiler --no-daemon :assembleRelease \
+        -PpayloadDir="$(realpath "$dir")" -PhostedClasspath="$(realpath "$YCOMMON_HOSTED_CLASSPATH")"
+    aar=tools/payload-compiler/build/outputs/aar/hosted-payload-release.aar
+    test -f "$aar"
+    unzip -p "$aar" classes.jar > "$out/plugin.jar"
+else
+    find "$dir/src/main/java" -type f -name '*.java' | sort > "$out/sources"
+    test -s "$out/sources"
+    javac --release 17 -classpath "$ANDROID_JAR:$classpath" -d "$out/classes" @"$out/sources"
+    jar cf "$out/plugin.jar" -C "$out/classes" .
+fi
 python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH" "$out/plugin.jar" >/dev/null
 "$D8" --min-api 31 --lib "$ANDROID_JAR" "${d8cp[@]}" --output "$out/dex" "$out/plugin.jar"
 test -f "$out/dex/classes.dex"

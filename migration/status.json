@@ -1,0 +1,13 @@
+{
+  "ydiag": {"state":"partial","remaining":"Target process tracking, monitoring sessions, Perfetto, deep root and hook diagnostics"},
+  "ydownload": {"state":"reference","remaining":"Transfer engine, task repository, native page, DownloadManager hook policies"},
+  "yentrycleaner": {"state":"reference","remaining":"Component discovery, filtering, per-user policy and system hook execution"},
+  "yfiles": {"state":"reference","remaining":"File providers, browser, SAF operations, root and Shizuku and picker hooks"},
+  "yfloat": {"state":"reference","remaining":"Overlay lifecycle, OCR models and native libraries, gestures and targeting"},
+  "yminiguard": {"state":"reference","remaining":"Playback policies, media bridge, target hooks and background lifecycle"},
+  "ynfc": {"state":"reference","remaining":"NFC target policy, card state and system process hooks"},
+  "ynotify": {"state":"reference","remaining":"Notification content history, filters, database migrations, Toast hooks"},
+  "yparam": {"state":"reference","remaining":"Per-app environment settings and target-process mutation hooks"},
+  "ypower": {"state":"reference","remaining":"App enhancement settings, policy execution and target hooks"},
+  "ytaskmanager": {"state":"reference","remaining":"Process and resource sampling, actions, histories and dashboard"}
+}

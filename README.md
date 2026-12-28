@@ -14,3 +14,13 @@ may be copied into a plugin payload. Build and signing tasks verify the
 classpath inventory and version. YDiag uses the typed Common host services,
 and no active plugin may import old YSuite or raw Xposed APIs. The legacy
 feature trees remain migration inputs, not working hosted plugins.
+
+Mixed Kotlin/Java plugin sources now use a dedicated AGP payload compiler with
+the exported Common classpath as compileOnly. Only the plugin's classes.jar
+is passed as program code to D8. Native resources, assets and native libraries
+are rejected rather than silently omitted until supported by the runtime.
+
+`python3 tools/audit-migration.py --require-complete` is the completion gate.
+It intentionally fails while any of the original eleven business ports is
+partial or reference-only. Regular payload CI reports this audit separately
+from compiler success; compiling one plugin is not a complete migration.

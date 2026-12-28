@@ -23,6 +23,8 @@ jobs:
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
           "$SDKMANAGER" --install 'platforms;android-37.0' 'build-tools;36.0.0'
+      - name: Audit every business migration
+        run: python3 tools/audit-migration.py > migration-report.json
       - name: Build locked Common SDK
         run: |
           git clone https://github.com/yagay/YCommon.git "$RUNNER_TEMP/YCommon"
@@ -47,7 +49,8 @@ jobs:
             mapfile -t changed < <(git diff --name-only "$BEFORE" HEAD)
           fi
           for dir in plugins/*; do
-            test -f "$dir/manifest.json" && test -d "$dir/src/main/java" || continue
+            test -f "$dir/manifest.json" || continue
+            [[ -d "$dir/src/main/java" || -d "$dir/src/main/kotlin" ]] || exit 1
             id=${dir##*/}
             for file in "${changed[@]}"; do
               if [[ "$file" == all || "$file" == "$dir/"* || "$file" == tools/* || "$file" == ycommon.lock.json || "$file" == .github/workflows/* ]]; then
@@ -70,4 +73,10 @@ jobs:
           path: |
             ${{ runner.temp }}/YCommon/templates/hosted-sdk/app/build/ycommon/hosted-classpath/classpath.tsv
             ${{ runner.temp }}/YCommon/templates/hosted-sdk/app/build/ycommon/hosted-classpath/sdk.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: YPlugins-migration-audit
+          path: migration-report.json
           if-no-files-found: error
