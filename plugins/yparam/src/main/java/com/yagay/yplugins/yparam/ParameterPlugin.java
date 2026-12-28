@@ -75,7 +75,36 @@ public final class ParameterPlugin implements YHostedPlugin {
         var target=ui.search(zh?"目标包名或包名:进程":"Package or package:process");group.addView(target);
         var picker=ui.choices(List.of(zh?"选择已有配置":"Select saved profile"));group.addView(picker);
         var status=ui.summary("");group.addView(status);
+        var baseline=ui.card(page);
+        baseline.addView(ui.label(zh?"当前设备基准值":"Current device baseline"));
+        var dm=context.getResources().getDisplayMetrics();
+        var cf=context.getResources().getConfiguration();
+        baseline.addView(ui.summary(String.format(Locale.US,
+            "%dx%d px · %d dpi · SW %ddp (%dx%ddp) · font %.2f · %s · %s",
+            dm.widthPixels,dm.heightPixels,dm.densityDpi,
+            cf.smallestScreenWidthDp,cf.screenWidthDp,cf.screenHeightDp,cf.fontScale,
+            Locale.getDefault().toLanguageTag(),TimeZone.getDefault().getID())));
         var values=new LinkedHashMap<Field,EditText>();
+        var presetCard=ui.card(page);
+        presetCard.addView(ui.label(zh?"快捷预设（填充后请点击保存）":"Quick presets (review and save)"));
+        Runnable applyCompact=()->{
+            Map<String,String> p=Map.of("densityDpi","360","fontScale","0.9");
+            values.forEach((f,v)->v.setText(p.getOrDefault(f.key(),"")));
+            status.setText(zh?"已填充紧凑显示预设":"Compact display preset applied");
+        };
+        Runnable applyTablet=()->{
+            Map<String,String> p=Map.of("smallestWidthDp","600","densityDpi","320");
+            values.forEach((f,v)->v.setText(p.getOrDefault(f.key(),"")));
+            status.setText(zh?"已填充平板布局预设 (SW 600dp)":"Tablet layout preset applied (SW 600dp)");
+        };
+        Runnable applyLargeFont=()->{
+            Map<String,String> p=Map.of("fontScale","1.25");
+            values.forEach((f,v)->v.setText(p.getOrDefault(f.key(),"")));
+            status.setText(zh?"已填充大字体预设":"Large font preset applied");
+        };
+        presetCard.addView(ui.button(zh?"紧凑显示 (360dpi / 0.9x)":"Compact (360dpi / 0.9x)",applyCompact));
+        presetCard.addView(ui.button(zh?"平板宽度 (SW 600dp)":"Tablet width (SW 600dp)",applyTablet));
+        presetCard.addView(ui.button(zh?"大字体 (1.25x)":"Large font (1.25x)",applyLargeFont));
         var fields=ui.card(page);
         for(Field f:FIELDS){fields.addView(ui.label(zh?f.label():f.english()));var input=ui.search(zh?"留空=默认":"Blank = default");values.put(f,input);fields.addView(input);}
         Runnable load=()->{
@@ -97,6 +126,29 @@ public final class ParameterPlugin implements YHostedPlugin {
             }
             public void onNothingSelected(android.widget.AdapterView<?> p){}
         });
+        group.addView(ui.button(zh?"选择已安装应用":"Pick installed app",()->{
+            status.setText(zh?"读取应用列表…":"Loading installed apps…");
+            try{worker.submit(()->{
+                var pm=context.getPackageManager();
+                String self=context.getPackageName();
+                var entries=new ArrayList<String[]>();
+                for(var info:pm.getInstalledApplications(0)){
+                    if(info.packageName.equals(self)||info.packageName.equals("android")||info.packageName.equals("com.android.systemui"))continue;
+                    String label=pm.getApplicationLabel(info).toString();
+                    entries.add(new String[]{label,info.packageName});
+                }
+                entries.sort(Comparator.comparing((String[] a)->a[0].toLowerCase(Locale.ROOT)).thenComparing(a->a[1]));
+                String[] labels=new String[entries.size()];
+                for(int i=0;i<entries.size();i++)labels[i]=entries.get(i)[0]+" ("+entries.get(i)[1]+")";
+                status.post(()->{
+                    if(entries.isEmpty()){status.setText(zh?"没有可选应用":"No apps available");return;}
+                    status.setText("");
+                    ui.dialog(zh?"选择目标应用":"Select target app","").setMessage(null)
+                        .setItems(labels,(d,w)->{target.setText(entries.get(w)[1]);load.run();}).show();
+                });
+                return null;
+            });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+        }));
         group.addView(ui.button(zh?"读取目标配置":"Load target profile",load));
         var actions=ui.card(page);
         actions.addView(ui.button(zh?"保存配置":"Save profile",()->{

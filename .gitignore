@@ -1,0 +1,10 @@
+.gradle/
+**/.gradle/
+build/
+**/build/
+.idea/
+*.iml
+*.jks
+*.keystore
+*.p12
+migration-report.json

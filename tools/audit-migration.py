@@ -7,7 +7,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument('--require-complete', action='store_true')
 args = parser.parse_args()
-status = json.loads(Path('migration/status.json').read_text())
+status = json.loads(Path('migration/status.json').read_text(encoding='utf-8'))
 dirs = {p.name for p in Path('plugins').iterdir() if p.is_dir()}
 if dirs != set(status):
     raise SystemExit('Missing or unexpected plugin status entries')
@@ -17,7 +17,7 @@ for name, item in sorted(status.items()):
     manifest = base / 'manifest.json'
     sources = list((base/'src/main').rglob('*.java')) + list((base/'src/main').rglob('*.kt'))
     active = manifest.is_file() and bool(sources)
-    if active and json.loads(manifest.read_text())['id'] != name:
+    if active and json.loads(manifest.read_text(encoding='utf-8'))['id'] != name:
         raise SystemExit('Manifest identity mismatch: '+ name)
     if item['state'] not in {'reference','partial','complete'}:
         raise SystemExit('Invalid migration state: '+name)
@@ -27,7 +27,7 @@ for name, item in sorted(status.items()):
         raise SystemExit('Complete plugin still lists missing features: '+name)
     active_ui=[]
     for source in sources:
-        data=source.read_text()
+        data=source.read_text(encoding='utf-8')
         if re.search(r'\b(?:createPage)\s*\(',data):
             active_ui.append(source)
             if not re.search(r'\bYHostedViews\s*\(', data):

@@ -1,6 +1,6 @@
 plugins {
     id 'com.android.library' version '9.2.1'
-    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.20'
 }
 def payload = file(providers.gradleProperty('payloadDir').get())
 def sdk = file(providers.gradleProperty('hostedClasspath').get())
@@ -14,6 +14,10 @@ android {
             java.srcDirs = [new File(payload,'src/main/java'), file(providers.gradleProperty('generatedR').get())]
             kotlin.directories.add(new File(payload,'src/main/kotlin').absolutePath)
         }
+        test {
+            java.srcDirs = [new File(payload,'src/test/java')]
+            kotlin.directories.add(new File(payload,'src/test/kotlin').absolutePath)
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -22,4 +26,6 @@ android {
 }
 dependencies {
     compileOnly fileTree(dir: sdk, include: ['*.jar'])
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation fileTree(dir: sdk, include: ['*.jar'])
 }

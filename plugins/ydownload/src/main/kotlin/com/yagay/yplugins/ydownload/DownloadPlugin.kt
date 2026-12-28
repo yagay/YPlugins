@@ -20,6 +20,11 @@ class DownloadPlugin:YHostedPlugin {
     private lateinit var scope:CoroutineScope
     private lateinit var metadata:YDownloadMetadataFetcher
     @Volatile private var active=false
+    @Volatile private var treeRequest:AutoCloseable?=null
+    @Synchronized private fun cancelTreeRequest(){
+        try{treeRequest?.close()}catch(_:Exception){}
+        treeRequest=null
+    }
     override fun start(application:Context,common:YCommon):AutoCloseable{
         services=common.services().require(YHostedServices::class.java)
         settings=YDownloadSettingsRepository(services.config("ydownload",YDownloadSettingsRepository.schema()))
@@ -42,7 +47,8 @@ class DownloadPlugin:YHostedPlugin {
         }
         return AutoCloseable{
             active=false
-            runBlocking { scope.coroutineContext[Job]?.cancelAndJoin();engine.close() }
+            cancelTreeRequest()
+            runBlocking { withTimeoutOrNull(5_000){scope.coroutineContext[Job]?.cancelAndJoin()};engine.close() }
             repository.close()
         }
     }
@@ -152,10 +158,17 @@ class DownloadPlugin:YHostedPlugin {
         val counters=ui.search(word("最大重试 0–10","Retry limit 0–10"));counters.setText(c.maxRetries.toString())
         listOf(wifi,resume,retry,hash,parallel,globalspeed,counters).forEach{prefs.addView(it)}
         prefs.addView(ui.button(word("选择下载目录","Select download folder")){
-            try{services.documents().requestTree{selection->
-                if(selection.writable()&&selection.tree()!=null)action{settings.save(mapOf("tree" to selection.tree().toString()))}
-                else status.text=word("未获得写入权限","Write grant unavailable")
-            }}catch(e:Exception){status.text=word("目录选择器不可用","Picker unavailable")}
+            cancelTreeRequest()
+            try{
+                synchronized(this@DownloadPlugin){
+                    treeRequest=services.documents().requestTree{selection->
+                        cancelTreeRequest()
+                        if(!active||!page.isAttachedToWindow)return@requestTree
+                        if(selection.writable()&&selection.tree()!=null)action{settings.save(mapOf("tree" to selection.tree().toString()))}
+                        else status.text=word("未获得写入权限","Write grant unavailable")
+                    }
+                }
+            }catch(e:Exception){status.text=word("目录选择器不可用","Picker unavailable")}
         })
         prefs.addView(ui.button(word("使用默认下载目录","Use default download directory")){action{settings.save(mapOf("tree" to ""))}})
         prefs.addView(ui.button(word("保存下载设置","Save download settings")){
@@ -181,7 +194,7 @@ class DownloadPlugin:YHostedPlugin {
         var observer:Job?=null
         page.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
             override fun onViewAttachedToWindow(view:View){observer=scope.launch{repository.items.collect{page.post{if(page.isAttachedToWindow&&active)refresh()}}}}
-            override fun onViewDetachedFromWindow(view:View){observer?.cancel();observer=null}
+            override fun onViewDetachedFromWindow(view:View){cancelTreeRequest();observer?.cancel();observer=null}
         })
         refresh()
         return page

@@ -33,7 +33,7 @@
   },
   "yparam": {
     "state": "partial",
-    "remaining": "Original environment hooks and all 26 fields now hosted via Common target profiles and native UI. Installed-app selection, legacy profile import, per-field UX, original device-baseline display and device verification remaining."
+    "remaining": "Original environment hooks, all 26 fields, device baseline readout, quick presets and installed-app picker now hosted via Common target profiles and native UI. Legacy profile import, per-field UX and device verification remaining."
   },
   "ypower": {
     "state": "reference",

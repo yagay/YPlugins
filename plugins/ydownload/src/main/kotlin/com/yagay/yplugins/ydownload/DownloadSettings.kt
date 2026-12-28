@@ -23,14 +23,15 @@ data class YDownloadSystemPatchSettings(
     val allowMetered:Boolean=true,
     val allowRoaming:Boolean=true,
     val requireCharging:Boolean=false,
-    val requireDeviceIdle:Boolean=false
+    val requireDeviceIdle:Boolean=false,
+    val forceCompletionNotification:Boolean=false
 )
 class YDownloadSettingsRepository(private val store:YConfigStore) {
     companion object {
         fun schema():Map<String,Any> = mapOf("backend" to "System","tree" to "","concurrent" to 3,
             "threads" to 4,"speed" to 0L,"wifi" to false,"resume" to true,"retry" to true,
             "retries" to 2,"sha256" to false,"metered" to true,"roaming" to true,
-            "charging" to false,"idle" to false,"ua" to "")
+            "charging" to false,"idle" to false,"notifyCompleted" to false,"ua" to "")
     }
     private fun read():YDownloadSettings {
         val v=store.snapshot().values()
@@ -48,7 +49,7 @@ class YDownloadSettingsRepository(private val store:YConfigStore) {
     fun patch():YDownloadSystemPatchSettings{
         val v=store.snapshot().values()
         return YDownloadSystemPatchSettings(v.flag("metered",true)&&!v.flag("wifi",false),
-            v.flag("roaming",true),v.flag("charging",false),v.flag("idle",false))
+            v.flag("roaming",true),v.flag("charging",false),v.flag("idle",false),v.flag("notifyCompleted",false))
     }
 }
 /** Only fixed event identifiers may leave download business data. */
