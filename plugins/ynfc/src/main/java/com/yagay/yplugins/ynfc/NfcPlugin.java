@@ -80,6 +80,14 @@ public final class NfcPlugin implements YHostedPlugin {
         var uid = ui.search("01020304");
         uid.setText(values.text("uidHex", ""));
         card.addView(uid);
+        card.addView(ui.button(zh ? "4 字节标准 UID (01020304)" : "4-byte UID (01020304)", () -> {
+            uid.setText("01020304");
+            status.setText(zh ? "已选择 4 字节标准卡 UID" : "4-byte UID selected");
+        }));
+        card.addView(ui.button(zh ? "7 字节 Ultralight (04A1B2C3D4E5F6)" : "7-byte UID (04A1B2C3D4E5F6)", () -> {
+            uid.setText("04A1B2C3D4E5F6");
+            status.setText(zh ? "已选择 7 字节 Ultralight 卡 UID" : "7-byte UID selected");
+        }));
 
         var actions = ui.card(page);
         actions.addView(ui.button(zh ? "保存配置" : "Save settings", () -> {

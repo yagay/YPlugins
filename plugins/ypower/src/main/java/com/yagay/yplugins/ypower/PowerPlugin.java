@@ -117,6 +117,21 @@ public final class PowerPlugin implements YHostedPlugin {
         }));
         overview.addView(ui.button(zh ? "读取目标配置" : "Load target profile", load));
 
+        var presetsCard = ui.card(page);
+        presetsCard.addView(ui.label(zh ? "推荐观察规则预设" : "Recommended observation presets"));
+        presetsCard.addView(ui.button(zh ? "短视频/媒体应用 (全路径/包/命令观察)" : "Short video / media (full trace)", () -> {
+            fileTrace.setChecked(true); packageScan.setChecked(true); propTrace.setChecked(true); cmdTrace.setChecked(true); debuggerTrace.setChecked(true);
+            status.setText(zh ? "已填充短视频/媒体应用观察预设" : "Short video / media preset applied");
+        }));
+        presetsCard.addView(ui.button(zh ? "社交与支付应用 (轻量包/属性观察)" : "Social & payment (lightweight trace)", () -> {
+            fileTrace.setChecked(true); packageScan.setChecked(true); propTrace.setChecked(true); cmdTrace.setChecked(false); debuggerTrace.setChecked(false);
+            status.setText(zh ? "已填充社交与支付应用观察预设" : "Social & payment preset applied");
+        }));
+        presetsCard.addView(ui.button(zh ? "游戏/高抗性应用 (命令/调试观察)" : "Games & anti-analysis (cmd & debugger)", () -> {
+            fileTrace.setChecked(true); packageScan.setChecked(false); propTrace.setChecked(true); cmdTrace.setChecked(true); debuggerTrace.setChecked(true);
+            status.setText(zh ? "已填充游戏与高抗性应用观察预设" : "Games & anti-analysis preset applied");
+        }));
+
         var actions = ui.card(page);
         actions.addView(ui.button(zh ? "保存配置" : "Save profile", () -> {
             String process = target.getText().toString().trim();

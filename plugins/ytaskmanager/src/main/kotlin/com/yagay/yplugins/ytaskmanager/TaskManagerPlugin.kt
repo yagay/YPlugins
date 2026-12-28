@@ -82,20 +82,28 @@ class TaskManagerPlugin : YHostedPlugin {
         mode.setSelection(config.snapshot().values().integer("page",0).coerceIn(0,3))
         val auto=ui.switchControl(tr("Automatic sampling","自动采样"),config.snapshot().values().flag("auto",true))
         val filter=ui.search(tr("Filter process name or PID", "筛选进程名称或 PID"))
+        val filterUserOnly = ui.switchControl(tr("User apps only", "仅用户应用"), false)
         val modes=listOf("memory","cpu","name","pid")
         val labels=listOf(tr("Memory","内存"),"CPU",tr("Name","名称"),"PID")
         val sorter=ui.choices(labels)
         sorter.setSelection(modes.indexOf(config.snapshot().values().snapshot()["sort"] as? String ?: "memory").coerceAtLeast(0))
         val list=ui.list()
         val controls=ui.card(page)
-        controls.addView(mode); controls.addView(status); controls.addView(refresh); controls.addView(auto); controls.addView(filter); controls.addView(sorter)
+        controls.addView(mode); controls.addView(status); controls.addView(refresh); controls.addView(auto); controls.addView(filter); controls.addView(filterUserOnly); controls.addView(sorter)
         ui.body(page,list)
         var rows = emptyList<Row>()
         var visible = emptyList<Row>()
         fun render() {
             if (!active.get() || mode.selectedItemPosition!=0) return
             val query = filter.text.toString().trim()
-            val filtered = rows.filter { it.name.contains(query, true) || it.pid.toString().contains(query) }
+            val userOnly = filterUserOnly.isChecked
+            val filtered = rows.filter { row ->
+                val matchQuery = row.name.contains(query, true) || row.pid.toString().contains(query)
+                if (!matchQuery) return@filter false
+                if (!userOnly) return@filter true
+                val pkg = row.name.substringBefore(':')
+                runCatching { context.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM == 0 }.getOrDefault(false)
+            }
             visible = when (sorter.selectedItemPosition) {
                 1 -> filtered.sortedByDescending { it.cpu ?: -1f }
                 2 -> filtered.sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -146,6 +154,7 @@ class TaskManagerPlugin : YHostedPlugin {
             val selected=mode.selectedItemPosition.coerceIn(0,3)
             val autoSample=auto.isChecked
             filter.visibility=if(selected==0) View.VISIBLE else View.GONE
+            filterUserOnly.visibility=if(selected==0) View.VISIBLE else View.GONE
             sorter.visibility=if(selected==0) View.VISIBLE else View.GONE
             try {
                 worker.submit {
@@ -191,6 +200,7 @@ class TaskManagerPlugin : YHostedPlugin {
         }
         refresh.setOnClickListener { collect() }
         filter.doAfterTextChanged { render() }
+        filterUserOnly.setOnCheckedChangeListener { _, _ -> render() }
         sorter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) { render() }
