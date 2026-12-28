@@ -24,3 +24,9 @@ are rejected rather than silently omitted until supported by the runtime.
 It intentionally fails while any of the original eleven business ports is
 partial or reference-only. Regular payload CI reports this audit separately
 from compiler success; compiling one plugin is not a complete migration.
+
+Built payload manifests include the minimum SDK version from the pinned lock.
+The signed host verifies the minimum before execution, and retains one
+previous signed generation for rollback. YDiag uses Common's diagnostic
+classifier and persistent settings as well as bounded current/historical
+process log collectors.

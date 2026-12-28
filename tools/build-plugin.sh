@@ -51,5 +51,10 @@ python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH" "$out/plugin.jar" 
 "$D8" --min-api 31 --lib "$ANDROID_JAR" "${d8cp[@]}" --output "$out/dex" "$out/plugin.jar"
 test -f "$out/dex/classes.dex"
 test "$(find "$out/dex" -name '*.dex' | wc -l)" -eq 1
-cp "$dir/manifest.json" "$out/manifest.json"
+python3 - "$dir/manifest.json" "$out/manifest.json" <<'PYMANIFEST'
+import json,sys
+manifest=json.load(open(sys.argv[1]))
+manifest["sdkVersion"]=json.load(open("ycommon.lock.json"))["version"]
+with open(sys.argv[2],"w") as f: json.dump(manifest,f,separators=(",",":"))
+PYMANIFEST
 printf 'Unsigned payload compiled: %s\n' "$out"
