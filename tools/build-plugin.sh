@@ -26,6 +26,7 @@ mkdir -p "$out/classes" "$out/dex"
 mkdir -p "$out/extras" "$out/generated-r"
 if [[ -d "$dir/src/main/res" ]]; then
     AAPT2="$(dirname "$D8")/aapt2"
+    if [[ ! -x "$AAPT2" && -x "${AAPT2}.exe" ]]; then AAPT2="${AAPT2}.exe"; fi
     test -x "$AAPT2"
     package="com.yagay.yplugins.${id//-/_}.resources"
     if [[ -f "$dir/resource-package.txt" ]]; then package=$(cat "$dir/resource-package.txt"); fi
@@ -68,7 +69,8 @@ if grep -REn 'com\.yagay\.(suite|ysuite|yui)\.|io\.github\.libxposed|de\.robv\.a
     echo "Old host or raw framework reference forbidden" >&2; exit 1
 fi
 if [[ -d "$dir/src/main/kotlin" ]]; then
-    gradle -p tools/payload-compiler --no-daemon :assembleRelease \
+    : "${GRADLE:=gradle}"
+    "$GRADLE" -p tools/payload-compiler --no-daemon :assembleRelease \
         -PpayloadDir="$(realpath "$dir")" -PhostedClasspath="$(realpath "$YCOMMON_HOSTED_CLASSPATH")" -PgeneratedR="$(realpath "$out/generated-r")"
     aar=tools/payload-compiler/build/outputs/aar/hosted-payload-release.aar
     test -f "$aar"
