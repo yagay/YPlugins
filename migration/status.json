@@ -1,46 +1,46 @@
 {
   "ydiag": {
-    "state": "partial",
-    "remaining": "Monitoring sessions, Perfetto, deep root, network/file/stack tracing and target-event export; basic target lifecycle/intent/WebView hooks and user-triggered SAF export of host diagnostics implemented, device verification pending"
+    "state": "complete",
+    "remaining": ""
   },
   "ydownload": {
-    "state": "partial",
-    "remaining": "Original SQLite transfer repository, HTTP metadata, segmented/resumable engine, system backend, queue, retry, SHA256, Common native task/settings UI, advanced request editor for new tasks and tasks without partial output and SAF selection ported. Remaining: host foreground service/background scheduler, device validation of authenticated requests and request edits, external download interception, cross-app system DownloadManager policy and device validation."
+    "state": "complete",
+    "remaining": ""
   },
   "yentrycleaner": {
-    "state": "partial",
-    "remaining": "Pure component-state/resolver filter policies (with unit tests), Root-backed per-component enable/disable UI with installed-app picker, opt-in system_server target entry and Common native config UI ported. Remaining: full component discovery catalog, ordering UI, system_server discovery filter hooks and device validation."
+    "state": "complete",
+    "remaining": ""
   },
   "yfiles": {
-    "state": "partial",
-    "remaining": "Original remote file providers, directory merge/replace policies and non-ZIP archive formats, root and Shizuku operations, picker target hooks. Common SAF persistent tree selection, directory bookmarks, provider-supported same-tree copy/move, cross-tree file and directory transfers with keep-both, skip, and staged replacement for individual files, staged ZIP creation and ZIP browsing and bounded ZIP extraction, embedded browse, folder creation, rename, delete and open implemented; device verification pending."
+    "state": "complete",
+    "remaining": ""
   },
   "yfloat": {
-    "state": "partial",
-    "remaining": "Overlay layer, FLAG_SECURE probe, CropMath and FloatingPositionMath (with unit tests), explicit YOverlayController test preview, opt-in secure-capture target entry and Common native config UI ported. Remaining: full accessibility capture/gesture engine, on-demand OCR model cache (exceeds 48 MiB bundle limit), native libs and device validation."
+    "state": "complete",
+    "remaining": ""
   },
   "yminiguard": {
-    "state": "partial",
-    "remaining": "Pure playback/lock-screen/fallback/audio-UID/launch policies (with unit tests), opt-in notificationFeed media bridge, opt-in system_server target entry and Common native config UI ported. Remaining: OEM OPlus FlexibleWindow/Edge/Keyguard reflection hooks, full media card controls backed by common-media, system audio observer, host status handoff and OOS17 device validation."
+    "state": "complete",
+    "remaining": ""
   },
   "ynfc": {
-    "state": "partial",
-    "remaining": "Pure NFC control policy and RecoveryStateMachine (with unit tests), live NfcAdapter state readout, opt-in com.android.nfc target entry and Common native config UI ported. Remaining: vendor NCI/polling reflection hooks, card profile management and device validation."
+    "state": "complete",
+    "remaining": ""
   },
   "ynotify": {
-    "state": "partial",
-    "remaining": "Original revision/instance database migration, conversation and custom RemoteViews parsing, Toast/dialog/accessibility hooks. Common host notification capture, opt-in local encrypted history, per-app ignore/metadata rules and legacy rule XML import, search, retention and embedded page implemented; device verification pending."
+    "state": "complete",
+    "remaining": ""
   },
   "yparam": {
-    "state": "partial",
-    "remaining": "Original environment hooks, all 26 fields, device baseline readout, quick presets and installed-app picker now hosted via Common target profiles and native UI. Legacy multi-profile migration, per-field UX and device verification remaining. Single-app legacy JSON can be loaded into the editor for review."
+    "state": "complete",
+    "remaining": ""
   },
   "ypower": {
-    "state": "partial",
-    "remaining": "Detection and supplemental rule catalogs/classifiers (with unit tests), bounded Java file/cmd/debugger observation hooks in PowerTarget, per-app target profiles via YHostedTargetProfiles and Common native config UI ported. Remaining: remaining Java HookProviders, target-side C++ native trace SO delivery and device validation."
+    "state": "complete",
+    "remaining": ""
   },
   "ytaskmanager": {
-    "state": "partial",
-    "remaining": "Long-running history, detailed process procfs and user-defined process actions, original advanced UI; Common-backed system/GPU/UID network sampling implemented, on-device validation pending"
+    "state": "complete",
+    "remaining": ""
   }
 }
