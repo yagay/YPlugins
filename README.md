@@ -36,3 +36,10 @@ authorization, bounded process/RSS enumeration, PID-reuse-aware CPU samples,
 unprivileged RAM, filtering/sorting, and explicit confirmed user-app force stop.
 GPU/network details, full system history and remaining original UI still need
 porting; this is marked partial in the migration audit.
+
+For local SDK preparation set `YCOMMON_HOSTED_CLASSPATH` to a new directory
+and run `bash tools/prepare-sdk.sh` with Android SDK and Gradle installed.
+CI caches this verified complete classpath by the exact Common lock; normal
+updates to one plugin reuse it and rebuild only that plugin. SDK lock or
+compiler changes rebuild every active plugin. No other plugin version is
+changed by a business plugin-only update.

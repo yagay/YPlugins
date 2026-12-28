@@ -25,18 +25,21 @@ jobs:
           "$SDKMANAGER" --install 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Audit every business migration
         run: python3 tools/audit-migration.py > migration-report.json
-      - name: Build locked Common SDK
+      - name: Cache pinned Common SDK classpath
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/hosted-sdk-cache
+          key: hosted-full-${{ runner.os }}-${{ hashFiles('ycommon.lock.json') }}
+      - name: Prepare or reuse locked Common SDK
         run: |
-          git clone https://github.com/yagay/YCommon.git "$RUNNER_TEMP/YCommon"
-          git -C "$RUNNER_TEMP/YCommon" checkout --detach "$(python3 -c 'import json; print(json.load(open("ycommon.lock.json"))["commit"])')"
-          test "$(git -C "$RUNNER_TEMP/YCommon" rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("ycommon.lock.json"))["commit"])')"
-          gradle -p "$RUNNER_TEMP/YCommon/common-build" publishSdk
-          gradle -p "$RUNNER_TEMP/YCommon/common-gradle" publishAllPublicationsToSdkLocalRepository
-          gradle -p "$RUNNER_TEMP/YCommon/templates/hosted-sdk" :app:ycommonDoctor :app:ycommonExportHostedClasspath -PycommonRepository="$RUNNER_TEMP/YCommon/common-build/build/sdk-repository"
-          echo "YCOMMON_HOSTED_CLASSPATH=$RUNNER_TEMP/YCommon/templates/hosted-sdk/app/build/ycommon/hosted-classpath" >> "$GITHUB_ENV"
+          set -euo pipefail
+          export YCOMMON_HOSTED_CLASSPATH="$RUNNER_TEMP/hosted-sdk-cache"
+          bash tools/prepare-sdk.sh
+          echo "YCOMMON_HOSTED_CLASSPATH=$YCOMMON_HOSTED_CLASSPATH" >> "$GITHUB_ENV"
           echo "ANDROID_JAR=$(find "$ANDROID_HOME/platforms" -name android.jar | grep 'android-37' | head -1)" >> "$GITHUB_ENV"
           echo "D8=$ANDROID_HOME/build-tools/36.0.0/d8" >> "$GITHUB_ENV"
       - name: Build selected plugin payloads, never legacy sources
+        id: payloads
         env:
           BEFORE: ${{ github.event.before }}
           MODE: ${{ github.event_name }}
@@ -48,6 +51,7 @@ jobs:
           else
             mapfile -t changed < <(git diff --name-only "$BEFORE" HEAD)
           fi
+          built=0
           for dir in plugins/*; do
             test -f "$dir/manifest.json" || continue
             [[ -d "$dir/src/main/java" || -d "$dir/src/main/kotlin" ]] || exit 1
@@ -55,12 +59,15 @@ jobs:
             for file in "${changed[@]}"; do
               if [[ "$file" == all || "$file" == "$dir/"* || "$file" == tools/* || "$file" == ycommon.lock.json || "$file" == .github/workflows/* ]]; then
                 bash tools/build-plugin.sh "$id"
+                built=$((built+1))
                 break
               fi
             done
           done
+          echo "built=$built" >> "$GITHUB_OUTPUT"
           javac --release 17 -cp "$(python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH")" -d "$RUNNER_TEMP/signer" tools/SignPlugin.java
       - uses: actions/upload-artifact@v4
+        if: steps.payloads.outputs.built != '0'
         with:
           name: unsigned-plugin-payloads
           path: |
@@ -71,8 +78,8 @@ jobs:
         with:
           name: YPlugins-hosted-sdk-inventory
           path: |
-            ${{ runner.temp }}/YCommon/templates/hosted-sdk/app/build/ycommon/hosted-classpath/classpath.tsv
-            ${{ runner.temp }}/YCommon/templates/hosted-sdk/app/build/ycommon/hosted-classpath/sdk.*
+            ${{ runner.temp }}/hosted-sdk-cache/classpath.tsv
+            ${{ runner.temp }}/hosted-sdk-cache/sdk.*
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

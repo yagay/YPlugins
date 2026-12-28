@@ -13,6 +13,7 @@ expected = {'core','ui','hook','hook-modern','dexkit','media','services','androi
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
+require((base/'sdk.commit').read_text().strip() == lock['commit'], 'SDK source commit differs from lock')
 require((base/'sdk.version').read_text().strip() == version, 'SDK version differs from lock')
 require(set((base/'sdk.modules').read_text().splitlines()) == expected, 'Incomplete SDK profile')
 jars = []
