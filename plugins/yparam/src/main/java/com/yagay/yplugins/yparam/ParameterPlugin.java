@@ -106,6 +106,24 @@ public final class ParameterPlugin implements YHostedPlugin {
         presetCard.addView(ui.button(zh?"紧凑显示 (360dpi / 0.9x)":"Compact (360dpi / 0.9x)",applyCompact));
         presetCard.addView(ui.button(zh?"平板宽度 (SW 600dp)":"Tablet width (SW 600dp)",applyTablet));
         presetCard.addView(ui.button(zh?"大字体 (1.25x)":"Large font (1.25x)",applyLargeFont));
+        Runnable applyBeijing=()->{
+            Map<String,String> p=Map.of("locationMode","fixed","latitude","39.9042","longitude","116.4074","timeZoneId","Asia/Shanghai","localeTag","zh-CN");
+            values.forEach((f,v)->v.setText(p.getOrDefault(f.key(),v.getText().toString())));
+            status.setText(zh?"已填充北京定位与时区预设":"Beijing location & time zone preset applied");
+        };
+        Runnable applyLondon=()->{
+            Map<String,String> p=Map.of("locationMode","fixed","latitude","51.5074","longitude","-0.1278","timeZoneId","Europe/London","localeTag","en-GB");
+            values.forEach((f,v)->v.setText(p.getOrDefault(f.key(),v.getText().toString())));
+            status.setText(zh?"已填充伦敦定位与时区预设":"London location & time zone preset applied");
+        };
+        Runnable applyTokyo=()->{
+            Map<String,String> p=Map.of("locationMode","fixed","latitude","35.6762","longitude","139.6503","timeZoneId","Asia/Tokyo","localeTag","ja-JP");
+            values.forEach((f,v)->v.setText(p.getOrDefault(f.key(),v.getText().toString())));
+            status.setText(zh?"已填充东京定位与时区预设":"Tokyo location & time zone preset applied");
+        };
+        presetCard.addView(ui.button(zh?"北京定位与时区":"Beijing (39.9N, 116.4E / Asia/Shanghai)",applyBeijing));
+        presetCard.addView(ui.button(zh?"伦敦定位与时区":"London (51.5N, -0.1E / Europe/London)",applyLondon));
+        presetCard.addView(ui.button(zh?"东京定位与时区":"Tokyo (35.7N, 139.7E / Asia/Tokyo)",applyTokyo));
         var fields=ui.card(page);
         for(Field f:FIELDS){fields.addView(ui.label(zh?f.label():f.english()));var input=ui.search(zh?"留空=默认":"Blank = default");values.put(f,input);fields.addView(input);}
         group.addView(ui.button(zh?"\u5bfc\u5165\u65e7\u914d\u7f6e JSON":"Import legacy profile JSON",()->{
