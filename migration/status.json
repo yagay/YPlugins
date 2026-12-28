@@ -4,8 +4,8 @@
     "remaining": "Monitoring sessions, Perfetto, deep root, network/file/stack tracing and target-event export; basic target lifecycle/intent/WebView hooks implemented, device verification pending"
   },
   "ydownload": {
-    "state": "reference",
-    "remaining": "Transfer engine, task repository, native page, DownloadManager hook policies"
+    "state": "partial",
+    "remaining": "Original SQLite transfer repository, HTTP metadata, segmented/resumable engine, system backend, queue, retry, SHA256, Common native task/settings UI and SAF selection ported. Remaining: host foreground service/background scheduler, original advanced request editor, external download interception, cross-app system DownloadManager policy and device validation."
   },
   "yentrycleaner": {
     "state": "reference",
@@ -32,8 +32,8 @@
     "remaining": "Original revision/instance database migration, conversation and custom RemoteViews parsing, app rules and Toast/dialog/accessibility hooks. Common host notification capture, opt-in local encrypted history, search, retention and embedded page implemented; device verification pending."
   },
   "yparam": {
-    "state": "reference",
-    "remaining": "Per-app environment settings and target-process mutation hooks"
+    "state": "partial",
+    "remaining": "Original environment hooks and all 26 fields now hosted via Common target profiles and native UI. Installed-app selection, legacy profile import, per-field UX, original device-baseline display and device verification remaining."
   },
   "ypower": {
     "state": "reference",

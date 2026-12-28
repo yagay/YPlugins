@@ -1,0 +1,126 @@
+package com.yagay.yplugins.yparam;
+
+import android.content.Context;
+import android.view.View;
+import android.widget.EditText;
+import com.yagay.common.sdk.YCommon;
+import com.yagay.common.YHostedViews;
+import com.yagay.common.sdk.plugin.hosted.*;
+import com.yagay.common.sdk.concurrent.YTaskScope;
+import com.yagay.common.services.hosted.YHostedServices;
+import java.util.*;
+import org.json.JSONObject;
+
+public final class ParameterPlugin implements YHostedPlugin {
+    private YHostedTargetProfiles profiles;
+    private YHostedServices services;
+    private YTaskScope worker;
+    @Override public AutoCloseable start(Context app,YCommon common)throws Exception{
+        services=common.services().require(YHostedServices.class);
+        profiles=new YHostedTargetProfiles(services.config("yparam",YHostedTargetProfiles.schema()),EnvironmentTarget.class.getName(),app.getPackageName());
+        worker=new YTaskScope("yparam",1,16);
+        return ()->worker.close();
+    }
+    @Override public List<YHostedTargetSpec> targetHooks(){return profiles.targets();}
+
+    private record Field(String key,String label,String english,String kind,double min,double max){}
+    private static final List<Field> FIELDS=List.of(
+        new Field("densityDpi","显示密度 DPI","Density DPI","int",72,2000),
+        new Field("widthPixels","屏幕宽度 px","Width px","int",100,16000),
+        new Field("heightPixels","屏幕高度 px","Height px","int",100,16000),
+        new Field("smallestWidthDp","最小宽度 dp","Smallest width dp","int",100,16000),
+        new Field("screenWidthDp","逻辑宽度 dp","Width dp","int",100,16000),
+        new Field("screenHeightDp","逻辑高度 dp","Height dp","int",100,16000),
+        new Field("fontScale","字体缩放","Font scale","number",0.5,5),
+        new Field("xdpi","水平 DPI","Horizontal DPI","number",20,2000),
+        new Field("ydpi","垂直 DPI","Vertical DPI","number",20,2000),
+        new Field("refreshRate","刷新率 Hz","Refresh rate Hz","number",1,500),
+        new Field("localeTag","语言（zh-CN / en-GB）","Locale (zh-CN / en-GB)","locale",0,0),
+        new Field("timeZoneId","时区（Europe/London）","Time zone (Europe/London)","zone",0,0),
+        new Field("nightMode","主题 light / dark","Theme light / dark","light|dark",0,0),
+        new Field("orientation","方向 portrait / landscape / sensor / locked","Orientation portrait / landscape / sensor / locked","portrait|landscape|sensor|locked",0,0),
+        new Field("userAgent","WebView User-Agent","WebView User-Agent","text",0,512),
+        new Field("allowScreenshots","允许截图 true / false","Allow screenshots true / false","true|false",0,0),
+        new Field("keepScreenOn","常亮 true / false","Keep screen on true / false","true|false",0,0),
+        new Field("locationMode","测试定位 fixed / random","Test location fixed / random","fixed|random",0,0),
+        new Field("latitude","纬度","Latitude","number",-90,90),
+        new Field("longitude","经度","Longitude","number",-180,180),
+        new Field("altitude","海拔 m","Altitude m","number",-12000,100000),
+        new Field("accuracy","精度 m","Accuracy m","number",0,100000),
+        new Field("speed","速度 m/s","Speed m/s","number",0,10000),
+        new Field("bearing","方向角","Bearing","number",0,359.999),
+        new Field("randomRadiusMeters","随机半径 m","Random radius m","number",0,100000),
+        new Field("locationUpdateIntervalMs","随机间隔 ms","Random interval ms","int",1000,86400000)
+    );
+    private static Object parse(Field f,String s){
+        if(f.kind().equals("int")||f.kind().equals("number")){
+            double d=Double.parseDouble(s);
+            if(!Double.isFinite(d)||d<f.min()||d>f.max())throw new IllegalArgumentException(f.key());
+            if(f.kind().equals("int"))return Integer.parseInt(s);
+            return d;
+        }
+        if(f.kind().equals("locale")){if(new Locale.Builder().setLanguageTag(s).build().getLanguage().isBlank())throw new IllegalArgumentException(f.key());return s;}
+        if(f.kind().equals("zone")){java.time.ZoneId.of(s);return s;}
+        if(f.kind().equals("text")){if(s.length()>f.max()||s.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException(f.key());return s;}
+        if(!Arrays.asList(f.kind().split("\\|")).contains(s))throw new IllegalArgumentException(f.key());
+        return f.kind().equals("true|false")?Boolean.valueOf(s):s;
+    }
+    @Override public View createPage(Context context){
+        boolean zh=context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+        var ui=new YHostedViews(context);
+        var page=ui.page();
+        var group=ui.card(page);
+        group.addView(ui.label(zh?"应用参数配置":"Application environment profiles"));
+        group.addView(ui.summary(zh?"每个包名或具体进程独立配置。留空保留系统原值。新作用域需在 YPlugs 授权并重启目标进程。定位仅修改已有位置对象的返回值，不授予定位权限。":"Each package or exact process has a separate profile. Blank preserves the original value. New scope requires authorization and process restart. Location testing changes existing location getters, not permissions."));
+        var target=ui.search(zh?"目标包名或包名:进程":"Package or package:process");group.addView(target);
+        var picker=ui.choices(List.of(zh?"选择已有配置":"Select saved profile"));group.addView(picker);
+        var status=ui.summary("");group.addView(status);
+        var values=new LinkedHashMap<Field,EditText>();
+        var fields=ui.card(page);
+        for(Field f:FIELDS){fields.addView(ui.label(zh?f.label():f.english()));var input=ui.search(zh?"留空=默认":"Blank = default");values.put(f,input);fields.addView(input);}
+        Runnable load=()->{
+            try{
+                JSONObject j=new JSONObject(profiles.profiles().getOrDefault(target.getText().toString().trim(),"{}"));
+                values.forEach((f,v)->v.setText(j.has(f.key())?j.optString(f.key()):""));
+                status.setText(zh?"已读取配置":"Profile loaded");
+            }catch(Exception e){status.setText(zh?"读取失败":"Read failed");}
+        };
+        Runnable refresh=()->{
+            var names=new ArrayList<String>();names.add(zh?"选择已有配置":"Select saved profile");names.addAll(profiles.profiles().keySet());
+            // Common provides the spinner widget and themed adapter; replace rows through its public API.
+            var adapter=ui.choices(names).getAdapter();picker.setAdapter(adapter);
+        };
+        refresh.run();
+        picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(android.widget.AdapterView<?> p,View v,int position,long id){
+                if(position>0){target.setText(p.getItemAtPosition(position).toString());load.run();}
+            }
+            public void onNothingSelected(android.widget.AdapterView<?> p){}
+        });
+        group.addView(ui.button(zh?"读取目标配置":"Load target profile",load));
+        var actions=ui.card(page);
+        actions.addView(ui.button(zh?"保存配置":"Save profile",()->{
+            String process=target.getText().toString().trim();
+            String raw;
+            try{
+                JSONObject j=new JSONObject();
+                for(var e:values.entrySet()){String s=e.getValue().getText().toString().trim();if(!s.isEmpty())j.put(e.getKey().key(),parse(e.getKey(),s));}
+                if(j.has("locationMode")&&(!j.has("latitude")||!j.has("longitude")))throw new IllegalArgumentException("coordinates");
+                raw=j.toString();
+            }catch(Exception invalid){status.setText(zh?"参数不合法，请检查范围及格式":"Invalid value or format");return;}
+            save(process,raw,status,refresh,zh);
+        }));
+        actions.addView(ui.button(zh?"删除此配置":"Delete this profile",()->ui.dialog(zh?"删除配置":"Delete profile",target.getText().toString()).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,(d,w)->{
+            save(target.getText().toString().trim(),"{}",status,()->{refresh.run();load.run();},zh);
+        }).show()));
+        return ui.scroll(page);
+    }
+    private void save(String process,String raw,android.widget.TextView status,Runnable refresh,boolean zh){
+        try{worker.submit(()->{
+            try{profiles.save(process,raw);services.events().publish("yparam",YHostedTargetContext.REFRESH_TOPIC,"changed");
+                status.post(()->{refresh.run();status.setText(zh?"已保存；请检查作用域或重启目标进程":"Saved; check scope or restart target process");});
+            }catch(Exception e){status.post(()->status.setText(zh?"保存失败：目标或配置无效 / 超过上限":"Save failed: invalid target/profile or limit exceeded"));}
+            return null;
+        });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+    }
+}
