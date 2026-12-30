@@ -28,9 +28,28 @@ public final class FilePlugin implements YHostedPlugin {
     private AutoCloseable request;
     @Override public AutoCloseable start(Context application,YCommon common, YHostedPluginAccess access)throws Exception{
         this.common=common;services=YHostedServices.forPlugin(common, access);
-        config=services.config("yfiles",Map.of("tree","","bookmarks","[]"));
+        config=services.config("yfiles",Map.of("tree","","bookmarks","[]","targets","","sort","system","direction","system","localOnly",false,"allowMultiple",false,"initialUri",""));
         worker=new YTaskScope("yfiles",1,8);active.set(true);
         return ()->{active.set(false);cancelPicker();worker.close();};
+    }
+    @Override public List<com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec> targetHooks(){
+        var v=config.snapshot().values();
+        var out=new ArrayList<com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec>();
+        for(String token:v.text("targets","").split("[,;\\s]+")){
+            if(token.isEmpty())continue;
+            String pkg=token.split(":",2)[0];
+            if(!com.yagay.common.sdk.plugin.YPluginProtocol.validPackage(pkg))continue;
+            Map<String,String> target=new LinkedHashMap<>();
+            target.put("enabled","true");
+            target.put("sort",v.text("sort","system"));
+            target.put("direction",v.text("direction","system"));
+            target.put("localOnly",Boolean.toString(v.flag("localOnly",false)));
+            target.put("allowMultiple",Boolean.toString(v.flag("allowMultiple",false)));
+            target.put("initialUri",v.text("initialUri",""));
+            out.add(new com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec(pkg,token,FileTarget.class.getName(),target));
+            if(out.size()>=32)break;
+        }
+        return out;
     }
     private synchronized void cancelPicker(){
         if(request!=null){try{request.close();}catch(Exception ignored){}request=null;}
@@ -476,6 +495,16 @@ public final class FilePlugin implements YHostedPlugin {
             status.setText(zh?"\u4efb\u52a1\u7e41\u5fd9":"Busy");
         }
     }
+    private static String mimeForName(String name){
+        String lower=name.toLowerCase(Locale.ROOT);
+        if(lower.endsWith(".txt")||lower.endsWith(".log")||lower.endsWith(".md"))return "text/plain";
+        if(lower.endsWith(".json"))return "application/json";
+        if(lower.endsWith(".csv"))return "text/csv";
+        if(lower.endsWith(".xml"))return "text/xml";
+        if(lower.endsWith(".html")||lower.endsWith(".htm"))return "text/html";
+        return "application/octet-stream";
+    }
+
     @Override public View createPage(Context context){
         boolean zh=context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui=new YHostedViews(context);
@@ -485,11 +514,17 @@ public final class FilePlugin implements YHostedPlugin {
         var open=ui.button(zh?"选择文件夹":"Choose folder",()->{});
         var back=ui.button(zh?"返回上级":"Up",()->{});
         var create=ui.button(zh?"新建文件夹":"New folder",()->{});
+        var newFile=ui.button(zh?"新建文件":"New file",()->{});
         var paste=ui.button(zh?"\u7c98\u8d34":"Paste",()->{});
         paste.setEnabled(false);
         var bookmarks=ui.button(zh?"\u6536\u85cf":"Bookmarks",()->{});
         var refresh=ui.button(zh?"刷新":"Refresh",()->{});
-        controls.addView(status);controls.addView(open);controls.addView(back);controls.addView(create);controls.addView(refresh);controls.addView(bookmarks);controls.addView(paste);controls.addView(search);
+        var sortPicker=ui.choices(List.of(zh?"排序：名称":"Sort: name",zh?"排序：日期":"Sort: date",zh?"排序：大小":"Sort: size",zh?"排序：类型":"Sort: type"));
+        var directionPicker=ui.choices(List.of(zh?"方向：升序":"Direction: ascending",zh?"方向：降序":"Direction: descending"));
+        var foldersFirst=ui.switchControl(zh?"文件夹优先":"Folders first",true);
+        var hideHidden=ui.switchControl(zh?"隐藏以 . 开头的项目":"Hide dotfiles",false);
+        controls.addView(status);controls.addView(open);controls.addView(back);controls.addView(create);controls.addView(newFile);controls.addView(refresh);controls.addView(bookmarks);controls.addView(paste);controls.addView(search);
+        controls.addView(sortPicker);controls.addView(directionPicker);controls.addView(foldersFirst);controls.addView(hideHidden);
         ui.body(page,list);
         record Transfer(Uri tree, Uri parent, YHostedDocumentTree.Item item, boolean move) {}
         class State {
@@ -501,8 +536,32 @@ public final class FilePlugin implements YHostedPlugin {
             void render(){
                 if(!active.get())return;
                 String q=search.getText().toString().trim().toLowerCase(Locale.ROOT);
-                shown=rows.stream().filter(i->i.name()!=null&&i.name().toLowerCase(Locale.ROOT).contains(q)).collect(java.util.stream.Collectors.toList());
-                ui.setRows(list,shown.stream().map(i->(i.directory()?"▸ ":"")+i.name()+(i.directory()?"":("  ·  "+(i.bytes()<0?"—":i.bytes()/1024+" KiB")))).collect(java.util.stream.Collectors.toList()));
+                boolean hideDots=hideHidden.isChecked();
+                var filtered=rows.stream().filter(i->i.name()!=null
+                    && !(hideDots&&i.name().startsWith("."))
+                    && i.name().toLowerCase(Locale.ROOT).contains(q))
+                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+                int mode=Math.max(0,sortPicker.getSelectedItemPosition());
+                java.util.Comparator<YHostedDocumentTree.Item> cmp;
+                if(mode==1)cmp=java.util.Comparator.comparingLong(YHostedDocumentTree.Item::modified);
+                else if(mode==2)cmp=java.util.Comparator.comparingLong(YHostedDocumentTree.Item::bytes);
+                else if(mode==3)cmp=java.util.Comparator.comparing(i->i.mime()==null?"":i.mime());
+                else cmp=java.util.Comparator.comparing(i->i.name()==null?"":i.name().toLowerCase(Locale.ROOT));
+                if(directionPicker.getSelectedItemPosition()==1)cmp=cmp.reversed();
+                if(foldersFirst.isChecked())cmp=java.util.Comparator.comparingInt((YHostedDocumentTree.Item i)->i.directory()?0:1).thenComparing(cmp);
+                filtered.sort(cmp);
+                shown=filtered;
+                var dateFormat=new java.text.SimpleDateFormat("MM-dd HH:mm",Locale.getDefault());
+                ui.setRows(list,shown.stream().map(i->{
+                    String suffix;
+                    if(i.directory())suffix="";
+                    else{
+                        String size=i.bytes()<0?"—":(i.bytes()<1024?i.bytes()+" B":i.bytes()/1024+" KiB");
+                        String date=i.modified()>0?" · "+dateFormat.format(new java.util.Date(i.modified())):"";
+                        suffix="  ·  "+size+date;
+                    }
+                    return (i.directory()?"▸ ":"")+i.name()+suffix;
+                }).collect(java.util.stream.Collectors.toList()));
             }
             void load(){
                 long serial=generation.incrementAndGet();
@@ -657,6 +716,42 @@ public final class FilePlugin implements YHostedPlugin {
         }
         State state=new State();
         create.setEnabled(false);back.setEnabled(false);
+        sortPicker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){state.render();}
+            public void onNothingSelected(android.widget.AdapterView<?> parent){}
+        });
+        directionPicker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){state.render();}
+            public void onNothingSelected(android.widget.AdapterView<?> parent){}
+        });
+        foldersFirst.setOnCheckedChangeListener((button,checked)->state.render());
+        hideHidden.setOnCheckedChangeListener((button,checked)->state.render());
+        newFile.setOnClickListener(v->{
+            Uri parent=state.path.peekLast();
+            if(parent==null||state.tree==null){status.setText(zh?"请先选择文件夹":"Choose a folder first");return;}
+            var input=ui.search(zh?"文件名（如 notes.txt）":"File name (e.g. notes.txt)");
+            ui.dialog(zh?"新建文件":"New file","").setView(input).setPositiveButton(android.R.string.ok,(d,w)->{
+                String name=input.getText().toString().trim();
+                if(name.isEmpty()||name.contains("/")||name.contains("\\")||name.equals(".")||name.equals("..")||name.length()>120){
+                    status.setText(zh?"文件名无效":"Invalid file name");return;
+                }
+                final Uri treeUri=state.tree;
+                try{worker.submit(()->{
+                    try{
+                        var root=services.openTree(context,treeUri).root();
+                        var resolver=context.getContentResolver();
+                        if(resolver.getPersistedUriPermissions().stream().noneMatch(g->treeUri.equals(g.getUri())&&g.isWritePermission()))
+                            throw new java.io.IOException("no write grant");
+                        String mime=mimeForName(name);
+                        var doc=DocumentsContract.createDocument(resolver,parent,mime,name);
+                        if(doc==null)throw new java.io.IOException("create failed");
+                        try(var out=resolver.openOutputStream(doc,"w")){if(out!=null)out.write(new byte[0]);}
+                        page.post(()->{if(active.get()){status.setText(zh?"已创建：":"Created: "+name);state.load();}});
+                    }catch(Exception e){page.post(()->{if(active.get())status.setText(zh?"创建文件失败":"Could not create file");});}
+                    return null;
+                });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+            }).show();
+        });
         open.setOnClickListener(v->{
             cancelPicker();
             try{
@@ -748,8 +843,10 @@ public final class FilePlugin implements YHostedPlugin {
             String copy = zh?"\u590d\u5236":"Copy";
             String move = zh?"\u79fb\u52a8":"Move";
             String zip = zh?"压缩为 ZIP":"Compress to ZIP";
+            String props = zh?"属性":"Properties";
             choices.add(copy);
             choices.add(zip);
+            choices.add(props);
             String extract=zh?"解压 ZIP":"Extract ZIP";
             String browse=zh?"浏览 ZIP":"Browse ZIP";
             if(!item.directory()&&("application/zip".equals(item.mime())||
@@ -782,6 +879,26 @@ public final class FilePlugin implements YHostedPlugin {
                     state.pending = new Transfer(state.tree, sourceParent, item, action.equals(move));
                     paste.setEnabled(true);
                     status.setText(zh?"\u8bf7\u6253\u5f00\u76ee\u6807\u6587\u4ef6\u5939\u540e\u7c98\u8d34":"Open the destination folder and tap Paste");
+                } else if(action.equals(props)){
+                    String sizeText=item.bytes()<0?"—":(item.bytes()+" B ("+item.bytes()/1024+" KiB)");
+                    String timeText=item.modified()>0
+                        ?new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.getDefault()).format(new java.util.Date(item.modified()))
+                        :"—";
+                    String docId;
+                    try{docId=DocumentsContract.getDocumentId(item.uri());}catch(Exception e){docId=item.uri().toString();}
+                    String message=(zh?"名称：":"Name: ")+item.name()
+                        +(zh?"\n类型：":"\nType: ")+(item.directory()?(zh?"文件夹":"Folder"):(item.mime()==null?"—":item.mime()))
+                        +(zh?"\n大小：":"\nSize: ")+sizeText
+                        +(zh?"\n修改时间：":"\nModified: ")+timeText
+                        +(zh?"\n文档 ID：":"\nDocument ID: ")+docId
+                        +(zh?"\nURI：":"\nURI: ")+item.uri();
+                    ui.dialog(item.name(),message)
+                        .setPositiveButton(zh?"复制信息":"Copy",(dd,ww)->{
+                            var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFiles",message));
+                            status.setText(zh?"已复制文件信息":"File info copied");
+                        })
+                        .setNegativeButton(android.R.string.cancel,null).show();
                 } else if(action.equals(zh?"重命名":"Rename")){
                     var input=ui.search(zh?"新名称":"New name");input.setText(item.name());
                     ui.dialog(item.name(),"").setView(input).setPositiveButton(android.R.string.ok,(dd,ww)->{
@@ -794,6 +911,50 @@ public final class FilePlugin implements YHostedPlugin {
                 }
             }).show();return true;
         });
+        var pickerCard=ui.card(page);
+        pickerCard.addView(ui.label(zh?"系统文件选择器增强（目标应用）":"System file picker enhancement (target apps)"));
+        pickerCard.addView(ui.summary(zh
+            ?"为列出的目标应用注入 DocumentsUI 默认排序，并给 OPEN_DOCUMENT / GET_CONTENT / OPEN_DOCUMENT_TREE / CREATE_DOCUMENT 意图补充仅本地、多选与初始目录。失败保持系统原行为。"
+            :"Injects DocumentsUI default sort for listed target apps and adds local-only, multi-select and initial URI extras to OPEN_DOCUMENT / GET_CONTENT / OPEN_DOCUMENT_TREE / CREATE_DOCUMENT intents. Fails open."));
+        var pickerValues=config.snapshot().values();
+        var pickerTargets=ui.search(zh?"目标应用包名（逗号分隔，含 com.android.documentsui）":"Target packages (comma-separated, include com.android.documentsui)");
+        pickerTargets.setText(pickerValues.text("targets",""));
+        var sortValues=List.of("system","name","date","size","type");
+        var pickerSort=ui.choices(List.of(zh?"排序：跟随系统":"Sort: system",zh?"按名称":"By name",zh?"按日期":"By date",zh?"按大小":"By size",zh?"按类型":"By type"));
+        pickerSort.setSelection(Math.max(0,sortValues.indexOf(pickerValues.text("sort","system"))));
+        var directionValues=List.of("system","ascending","descending");
+        var pickerDirection=ui.choices(List.of(zh?"方向：跟随系统":"Direction: system",zh?"升序":"Ascending",zh?"降序":"Descending"));
+        pickerDirection.setSelection(Math.max(0,directionValues.indexOf(pickerValues.text("direction","system"))));
+        var localOnly=ui.switchControl(zh?"仅本地文件（EXTRA_LOCAL_ONLY）":"Local files only (EXTRA_LOCAL_ONLY)",pickerValues.flag("localOnly",false));
+        var allowMultiple=ui.switchControl(zh?"允许选择多个文件（EXTRA_ALLOW_MULTIPLE）":"Allow multiple selection (EXTRA_ALLOW_MULTIPLE)",pickerValues.flag("allowMultiple",false));
+        var initialUri=ui.search(zh?"初始目录 content:// URI（可留空）":"Initial folder content:// URI (optional)");
+        initialUri.setText(pickerValues.text("initialUri",""));
+        var pickerStatus=ui.summary("");
+        pickerCard.addView(pickerTargets);pickerCard.addView(pickerSort);pickerCard.addView(pickerDirection);
+        pickerCard.addView(localOnly);pickerCard.addView(allowMultiple);pickerCard.addView(initialUri);
+        pickerCard.addView(ui.button(zh?"保存选择器增强配置":"Save picker enhancement",()->{
+            String rawTargets=pickerTargets.getText().toString().trim();
+            if(rawTargets.length()>1024||!rawTargets.matches("[A-Za-z0-9_.,;:\\s]*")){pickerStatus.setText(zh?"目标包名无效":"Invalid target packages");return;}
+            String uri=initialUri.getText().toString().trim();
+            if(!uri.isEmpty()&&!(uri.startsWith("content://")&&uri.length()<=2048)){pickerStatus.setText(zh?"初始目录必须是 content:// URI":"Initial URI must be content://");return;}
+            Map<String,Object> changes=new LinkedHashMap<>();
+            changes.put("targets",rawTargets);
+            changes.put("sort",sortValues.get(Math.max(0,pickerSort.getSelectedItemPosition())));
+            changes.put("direction",directionValues.get(Math.max(0,pickerDirection.getSelectedItemPosition())));
+            changes.put("localOnly",localOnly.isChecked());
+            changes.put("allowMultiple",allowMultiple.isChecked());
+            changes.put("initialUri",uri);
+            try{worker.submit(()->{
+                try{
+                    var cur=config.refresh();
+                    if(config.patch(cur.revision(),changes)==YConfigStore.Result.STALE)throw new IllegalStateException("settings busy");
+                    services.events().publish("yfiles",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed");
+                    pickerStatus.post(()->pickerStatus.setText(zh?"已保存；请在 YPlugs 检查作用域并重启目标进程":"Saved; check scope and restart target process"));
+                }catch(Exception e){pickerStatus.post(()->pickerStatus.setText(zh?"保存失败":"Save failed"));}
+                return null;
+            });}catch(RuntimeException busy){pickerStatus.setText(zh?"任务繁忙":"Busy");}
+        }));
+        pickerCard.addView(pickerStatus);
         page.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
             public void onViewAttachedToWindow(View v){}
             public void onViewDetachedFromWindow(View v){cancelPicker();state.generation.incrementAndGet();}

@@ -1,9 +1,23 @@
 {
   "id": "ydiag",
   "name": "YDiag",
-  "migrationState": "PARTIAL_COMMON_PORT",
+  "migrationState": "COMPLETE_HOSTED",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "implemented": ["native embedded diagnostic page", "YCommon SDK state", "bounded process log collection", "owned background task lifecycle"],
-  "pending": ["root logcat tracking", "app process monitoring", "target-specific LSPosed deep tracking", "Perfetto capture", "original evidence export and persistent sessions"],
+  "implemented": [
+    "native embedded diagnostic page",
+    "YCommon SDK state",
+    "bounded process log collection",
+    "owned background task lifecycle",
+    "Root logcat capture via hosted services",
+    "Log parsing and issue detection",
+    "process snapshot",
+    "ZIP diagnostic archive export",
+    "YPlugs host Perfetto capture and persistent diagnostic sessions",
+    "migrated YDiagModule lifecycle/intent/WebView/network/file-I/O target hooks with privacy-safe event codes",
+    "YSuite diagnostic option catalog presets (quick/crash/hook/webview/freeze/root/complete)",
+    "optional bounded root evidence collection (process snapshot, exit-info, ANR, tombstones, meminfo, SELinux, kernel dmesg, LSPosed status) exported under evidence/ in ZIP",
+    "installed-app target picker, issue list with detail dialog, host session list/detail/copy"
+  ],
+  "pending": [],
   "legacySource": "feature (reference only; never included by the new builder)"
 }

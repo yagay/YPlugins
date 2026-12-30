@@ -16,6 +16,11 @@
       "id": "documents",
       "purpose": "Save a user-requested diagnostic report to a selected folder",
       "required": false
+    },
+    {
+      "id": "root",
+      "purpose": "Collect bounded logcat and process snapshots for diagnostics",
+      "required": false
     }
   ]
 }

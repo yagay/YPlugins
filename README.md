@@ -1,6 +1,10 @@
 # YPlugins
 Independent business plugins for the YCommon hosted SDK and YPlugs. No independent Android/LSPosed entry. The old YSuite framework is **not** part of the new build. The eleven imported pinned source trees under `plugins/*/feature` (and related source assets) are migration references, not enabled plugins.
 
+Non-built legacy trees are marked with `NOT_BUILT` markers: `plugins/*/feature`,
+`plugins/ydownload/rebuilt`, `plugins/yfiles/rebuilt` and `plugins/yfloat/ppocr-sdk`.
+The builder never compiles, packages or signs anything under those directories.
+
 The active build discovers only `plugins/<id>/manifest.json` and `plugins/<id>/src/main/java` (or `src/main/kotlin`). It compiles changed plugins to independent single-DEX payloads. All eleven plugins (YDiag, YDownload, YEntryCleaner, YFiles, YFloat, YMiniGuard, YNFC, YNotify, YParam, YPower and YTaskManager) now have active partial hosted ports; zero remain reference-only. YDiag provides a native diagnostic page and basic target lifecycle, Intent and WebView observation via Common. Deep hooks, native target libraries, OCR models and device validation remain incomplete across the suite — do not publish incomplete ports as replacements.
 
 Bundle format: signed ZIP containing manifest.json, classes.dex and signature.sig; V2 optionally contains resources.apk, assets/ and ARM64 native libraries; signature uses the same RSA/EC signer as the host APK. Use tools/SignPlugin.java with a local PKCS12 key, not a checked-in credential. CI creates unsigned payloads only, not installable signed packages. See YCommon YHostedBundle and YHostedPlugin interfaces. No business plugin uses libxposed directly in the new build.
@@ -52,3 +56,7 @@ This is checked separately from build success and business completeness.
 YNotify uses the host-owned notification listener through the Common opt-in feed. Capture and content are disabled by default; content uses Common Android Keystore encryption. The embedded history has package filters, paging, explicit retention and clearing. Original Toast/UI events, revision repair and legacy database migration remain incomplete.
 
 YFiles uses the Common-host-owned SAF directory picker and persistent grants, with embedded navigation, search, folder creation, rename, delete and explicit file open. Original remote/root providers and transfer/picker hooks remain incomplete.
+
+Privileged host capabilities (Perfetto, atrace, security/process audits, explicit NFC controller toggle, legacy config probe, OCR engine slot) are implemented in the YPlugs host and invoked by plugins through YCommon's `YEventBus` + `YScopedDiskCache` (`yplugs.capability`); no extra IPC or host framework class is bundled into plugins. `yplugs.lock.json` pins the YPlugs host commit, and `prepare-sdk.sh` rejects a mismatched host checkout.
+
+Local builds use `tools/build_all_payloads.py` with `YCOMMON_HOSTED_CLASSPATH`, `ANDROID_JAR`, `D8` and `GRADLE` from the environment; it delegates to `tools/build-plugin.sh`, which runs manifest/extras/legacy-API/SDK-isolation checks plus `:testDebugUnitTest` for plugins with `src/test`. `tools/package_and_push_plugins.py` writes unsigned ZIPs to gitignored `dist_zip/`; `--push` is opt-in and reads the device serial from `ANDROID_SERIAL` or `--device`.

@@ -9,6 +9,7 @@ import com.yagay.common.androidx.YHostedBackgroundWorker
 import com.yagay.common.sdk.YCommon
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin
 import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess
+import com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec
 import com.yagay.common.services.hosted.YHostedServices
 import com.yagay.yplugins.ydownload.api.*
 import kotlinx.coroutines.*
@@ -67,6 +68,26 @@ class DownloadPlugin:YHostedPlugin {
             } finally {
                 repository.close()
             }
+        }
+    }
+    override fun targetHooks():List<YHostedTargetSpec>{
+        if(!::settings.isInitialized)return emptyList()
+        val value=settings.settings.value
+        val patch=settings.patch()
+        val targets=value.targets.split(',', ';', ' ', '\t', '\n').map{it.trim()}.filter{it.isNotEmpty()}
+        val packages=(targets.map{it.substringBefore(':')}+patch.throttleRules.keys).distinct().take(32)
+        if(packages.isEmpty())return emptyList()
+        val base=mapOf(
+            "enabled" to "true",
+            "allowMetered" to patch.allowMetered.toString(),
+            "allowRoaming" to patch.allowRoaming.toString(),
+            "forceCompletionNotification" to patch.forceCompletionNotification.toString(),
+            "requireCharging" to patch.requireCharging.toString(),
+            "requireDeviceIdle" to patch.requireDeviceIdle.toString())
+        return packages.map{pkg->
+            val config=base.toMutableMap()
+            patch.throttleRules[pkg]?.let{config["throttleMaxPerMinute"]=it.toString()}
+            YHostedTargetSpec(pkg.substringBefore(':'),pkg,DownloadTarget::class.java.name,config)
         }
     }
     private fun requestEditor(
@@ -135,16 +156,42 @@ class DownloadPlugin:YHostedPlugin {
         val tabs=YDownloadTab.entries.toList()
         val filter=ui.choices(listOf(word("全部","All"),word("下载中","Downloading"),word("等待","Pending"),word("队列","Queue"),word("已完成","Finished"),word("失败","Error"),word("定时","Scheduled")))
         taskControls.addView(filter)
+        val stats=ui.summary("")
+        taskControls.addView(stats)
         val list=ui.list()
         ui.body(taskPage,list)
         var shown=emptyList<YDownloadItem>()
+        fun human(bytes:Long):String{
+            val units=arrayOf("B","KiB","MiB","GiB","TiB")
+            var value=bytes.coerceAtLeast(0L).toDouble(); var index=0
+            while(value>=1024.0&&index<units.size-1){value/=1024.0;index++}
+            return if(index==0)"${value.toLong()} ${units[index]}" else String.format(java.util.Locale.US,"%.1f %s",value,units[index])
+        }
         fun refresh(){
-            shown=repository.items.value.forTab(tabs[filter.selectedItemPosition.coerceAtLeast(0)],search.text.toString())
+            val all=repository.items.value
+            shown=all.forTab(tabs[filter.selectedItemPosition.coerceAtLeast(0)],search.text.toString())
             ui.setRows(list,shown.map{
                 val progress=it.progress?.let{p->" · "+(p*100).toInt()+"%"}?:""
-                "${it.fileName}\n${it.backend} · ${it.state}$progress · ${it.downloadedBytes/1024} KiB · ${it.speedBytesPerSecond/1024} KiB/s"
+                val eta=if(it.state==YDownloadState.Downloading&&it.etaSeconds>0)" · ETA "+it.etaSeconds+"s" else ""
+                "${it.fileName}\n${it.backend} · ${it.state}$progress · ${human(it.downloadedBytes)} · ${human(it.speedBytesPerSecond)}/s$eta"
             })
-            status.text=word("任务：","Tasks: ")+repository.items.value.size
+            val downloading=all.count{it.state==YDownloadState.Downloading||it.state==YDownloadState.Connecting}
+            val pending=all.count{it.state==YDownloadState.Pending||it.state==YDownloadState.Scheduled}
+            val completed=all.count{it.state==YDownloadState.Completed}
+            val failed=all.count{it.state==YDownloadState.Failed}
+            val speed=all.sumOf{it.speedBytesPerSecond}
+            val downloaded=all.sumOf{it.downloadedBytes}
+            val base=context.getExternalFilesDir(null)?.absolutePath?:context.filesDir.absolutePath
+            val stat=runCatching{android.os.StatFs(base)}.getOrNull()
+            val free=stat?.availableBytes?:0L
+            val total=stat?.totalBytes?:0L
+            stats.text=word("共 ","Total ")+all.size+word(" 个任务 · 下载中 "," · active ")+downloading+
+                word(" · 等待 "," · pending ")+pending+word(" · 已完成 "," · done ")+completed+
+                word(" · 失败 "," · failed ")+failed+"\n"+word("已下载 ","Downloaded ")+human(downloaded)+
+                word(" · 当前速度 "," · speed ")+human(speed)+"/s\n"+
+                word("下载目录：","Download folder: ")+(settings.settings.value.defaultTreeUri?.ifBlank{null}?:"(default)")+"\n"+
+                word("可用空间：","Free space: ")+human(free)+" / "+human(total)
+            status.text=word("任务：","Tasks: ")+all.size+word(" · 显示 "," · shown ")+shown.size
         }
         taskControls.addView(ui.button(word("刷新","Refresh")){refresh()})
         fun action(block:suspend ()->Unit){
@@ -155,6 +202,47 @@ class DownloadPlugin:YHostedPlugin {
                 catch(e:Exception){page.post{status.text=word("操作失败","Operation failed")}}
             }
         }
+        taskControls.addView(ui.button(word("全部暂停","Pause all")){
+            val targets=repository.items.value.filter{it.state==YDownloadState.Downloading||it.state==YDownloadState.Connecting||it.state==YDownloadState.Pending||it.state==YDownloadState.Scheduled}
+            if(targets.isEmpty()){status.text=word("没有可暂停的任务","No active tasks");return@button}
+            action{targets.forEach{engine.pause(it.id)}}
+        })
+        taskControls.addView(ui.button(word("全部继续","Resume all")){
+            val targets=repository.items.value.filter{it.state==YDownloadState.Paused||it.state==YDownloadState.Failed||it.state==YDownloadState.Cancelled}
+            if(targets.isEmpty()){status.text=word("没有可继续的任务","No resumable tasks");return@button}
+            action{targets.forEach{engine.start(it.id)}}
+        })
+        taskControls.addView(ui.button(word("清理已完成","Clear completed")){
+            val targets=repository.items.value.filter{it.state==YDownloadState.Completed}
+            if(targets.isEmpty()){status.text=word("没有已完成任务","No completed tasks");return@button}
+            ui.dialog(word("清理已完成任务？","Clear completed tasks?"),word("将删除 ","Removes ")+targets.size+word(" 个已完成任务及其文件。"," completed tasks and their files."))
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok){_,_->action{targets.forEach{engine.remove(it,true)}}}.show()
+        })
+        taskControls.addView(ui.button(word("导出任务列表","Export task list")){
+            val all=repository.items.value
+            if(all.isEmpty()){status.text=word("暂无任务","No tasks");return@button}
+            val array=org.json.JSONArray()
+            all.take(200).forEach{it->
+                array.put(org.json.JSONObject()
+                    .put("fileName",it.fileName).put("state",it.state.name)
+                    .put("backend",it.backend.name).put("downloadedBytes",it.downloadedBytes)
+                    .put("totalBytes",it.totalBytes).put("url",it.url)
+                    .put("outputUri",it.outputUri?:org.json.JSONObject.NULL)
+                    .put("sha256",it.sha256?:org.json.JSONObject.NULL)
+                    .put("error",it.errorMessage?:org.json.JSONObject.NULL)
+                    .put("addedAt",it.addedAtMillis))
+            }
+            val full=array.toString(2)
+            val preview=if(full.length>12000)full.take(12000)+"\n…" else full
+            ui.dialog(word("任务列表 JSON","Task list JSON"),preview)
+                .setPositiveButton(word("复制","Copy")){_,_->
+                    val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("YDownload tasks",full))
+                    status.text=word("已复制任务列表","Task list copied")
+                }
+                .setNegativeButton(android.R.string.cancel,null).show()
+        })
         list.setOnItemClickListener{_,_,position,_->
             val item=shown.getOrNull(position)?:return@setOnItemClickListener
             val labels=listOf(word("启动 / 继续","Start / resume"),word("暂停","Pause"),word("取消任务","Cancel"),word("查看详情","Details"),word("打开文件","Open file"),word("删除任务及文件","Delete task and file"))
@@ -195,7 +283,29 @@ class DownloadPlugin:YHostedPlugin {
                             }
                         }
                     }
-                    3->ui.dialog(item.fileName,"${item.state}\n${item.downloadedBytes} / ${item.totalBytes} B\nSHA-256: ${item.sha256?:"—"}\n${item.errorMessage?:""}").setPositiveButton(android.R.string.ok,null).show()
+                    3->{
+                        val size=if(item.totalBytes>0)human(item.totalBytes) else "—"
+                        val progress=item.progress?.let{(it*100).toInt().toString()+"%"}?:"—"
+                        val eta=if(item.etaSeconds>0)item.etaSeconds.toString()+"s" else "—"
+                        val detail=word("文件名：","File: ")+item.fileName+"\n"+
+                            word("状态：","State: ")+item.state+"\n"+
+                            word("后端：","Backend: ")+item.backend+"\n"+
+                            word("进度：","Progress: ")+progress+" ("+human(item.downloadedBytes)+" / "+size+")\n"+
+                            word("速度：","Speed: ")+human(item.speedBytesPerSecond)+"/s · ETA "+eta+"\n"+
+                            word("线程：","Threads: ")+item.threadCount+" · "+word("重试：","Retries: ")+item.retryCount+"\n"+
+                            word("限速：","Speed limit: ")+(if(item.speedLimitBytesPerSecond>0)human(item.speedLimitBytesPerSecond)+"/s" else word("不限","unlimited"))+"\n"+
+                            word("URL：","URL: ")+item.url+"\n"+
+                            word("保存位置：","Output: ")+(item.outputUri?:"—")+"\n"+
+                            "SHA-256: "+(item.sha256?:"—")+"\n"+
+                            (item.errorMessage?.let{word("错误：","Error: ")+it+"\n"}?:"")
+                        ui.dialog(item.fileName,detail)
+                            .setPositiveButton(word("复制详情","Copy details")){_,_->
+                                val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("YDownload task",detail))
+                                status.text=word("已复制任务详情","Task details copied")
+                            }
+                            .setNegativeButton(android.R.string.cancel,null).show()
+                    }
                     4->try{
                         val uri=Uri.parse(requireNotNull(item.outputUri))
                         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,item.mimeType.ifBlank{"*/*"}).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -258,6 +368,11 @@ class DownloadPlugin:YHostedPlugin {
         val options=ui.page()
         val prefs=ui.card(options)
         val c=settings.settings.value
+        val defaultBackend=ui.choices(listOf(word("默认后端：系统下载","Default backend: system"),word("默认后端：私有多线程","Default backend: private")))
+        defaultBackend.setSelection(if(c.defaultBackend==YDownloadBackend.System)0 else 1)
+        val defaultThreads=ui.search(word("默认线程数 1–16","Default threads 1–16"));defaultThreads.setText(c.defaultThreadCount.toString())
+        val defaultUa=ui.search(word("默认 User-Agent（留空用内置）","Default User-Agent (blank uses built-in)"));defaultUa.setText(c.defaultUserAgent)
+        listOf(defaultBackend,defaultThreads,defaultUa).forEach{prefs.addView(it)}
         val wifi=ui.switchControl(word("仅 Wi-Fi","Wi-Fi only"),c.wifiOnly)
         val resume=ui.switchControl(word("网络恢复后继续","Resume after network returns"),c.autoResumeNetwork)
         val retry=ui.switchControl(word("自动重试","Automatic retry"),c.autoRetry)
@@ -266,6 +381,19 @@ class DownloadPlugin:YHostedPlugin {
         val globalspeed=ui.search(word("全局限速 KiB/s","Global speed KiB/s"));globalspeed.setText((c.globalSpeedLimitBytesPerSecond/1024).toString())
         val counters=ui.search(word("最大重试 0–10","Retry limit 0–10"));counters.setText(c.maxRetries.toString())
         listOf(wifi,resume,retry,hash,parallel,globalspeed,counters).forEach{prefs.addView(it)}
+        val patch=settings.patch()
+        val targetApps=ui.search(word("目标应用包名（逗号分隔，启用系统下载请求策略）","Target packages for DownloadManager policy (comma-separated)"))
+        targetApps.setText(c.targets)
+        val throttleApps=ui.search(word("按应用节流 pkg:每分钟请求数（逗号分隔，默认 30）","Per-app throttle pkg:requestsPerMinute (comma-separated, default 30)"))
+        throttleApps.setText(c.throttlePackages)
+        val allowMetered=ui.switchControl(word("允许流量网络","Allow metered networks"),patch.allowMetered)
+        val allowRoaming=ui.switchControl(word("允许漫游网络","Allow roaming networks"),patch.allowRoaming)
+        val notifyCompleted=ui.switchControl(word("完成时通知","Notify on completion"),patch.forceCompletionNotification)
+        val requireCharging=ui.switchControl(word("仅充电时下载","Require charging"),patch.requireCharging)
+        val requireIdle=ui.switchControl(word("仅空闲时下载","Require device idle"),patch.requireDeviceIdle)
+        prefs.addView(ui.label(word("系统 DownloadManager 请求策略（目标应用）","System DownloadManager request policy (target apps)")))
+        prefs.addView(ui.summary(word("保存后对目标应用进程中的 DownloadManager.enqueue 生效：仅收紧请求策略，失败保持系统原行为；超过按应用每分钟配额时收紧网络策略延迟下载，不吞掉调用。","Applied to DownloadManager.enqueue inside target app processes after saving: only tightens request policy and fails open; exceeding a per-app per-minute quota tightens network policy to defer the download without swallowing the call.")))
+        listOf(targetApps,throttleApps,allowMetered,allowRoaming,notifyCompleted,requireCharging,requireIdle).forEach{prefs.addView(it)}
         prefs.addView(ui.button(word("选择下载目录","Select download folder")){
             cancelTreeRequest()
             try{
@@ -284,9 +412,31 @@ class DownloadPlugin:YHostedPlugin {
             val p=parallel.text.toString().toIntOrNull()
             val r=counters.text.toString().toIntOrNull()
             val s=globalspeed.text.toString().toLongOrNull()
-            if(p==null||p !in 1..8||r==null||r !in 0..10||s==null||s !in 0..1_000_000){status.text=word("设置无效","Invalid settings");return@button}
-            val changes=mapOf("wifi" to wifi.isChecked,"resume" to resume.isChecked,"retry" to retry.isChecked,"sha256" to hash.isChecked,"concurrent" to p,"retries" to r,"speed" to s*1024)
-            action{settings.save(changes)}
+            val dt=defaultThreads.text.toString().toIntOrNull()
+            val ua=defaultUa.text.toString().trim()
+            if(p==null||p !in 1..8||r==null||r !in 0..10||s==null||s !in 0..1_000_000||dt==null||dt !in 1..16||ua.length>512||ua.any{it.code<0x20||it.code==0x7f}){status.text=word("设置无效","Invalid settings");return@button}
+            val targets=targetApps.text.toString().trim()
+            val packagePattern=Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+            if(targets.length>1024||targets.split(',',';',' ','\t','\n').any{token->token.isNotBlank()&&!packagePattern.matches(token.trim().substringBefore(':'))}){
+                status.text=word("目标包名无效","Invalid target package");return@button
+            }
+            val throttleRaw=throttleApps.text.toString().trim()
+            val throttleRules=runCatching{parseDownloadThrottleRules(throttleRaw)}.getOrElse{
+                status.text=word("按应用节流规则无效（pkg 或 pkg:1–600）","Invalid per-app throttle rule (pkg or pkg:1-600)")
+                return@button
+            }
+            if((targets.split(',',';',' ','\t','\n').map{it.trim().substringBefore(':')}.filter{it.isNotEmpty()}.distinct().size+throttleRules.size)>32){
+                status.text=word("目标应用总数不能超过 32","Too many target packages (max 32)");return@button
+            }
+            val changes=mapOf("wifi" to wifi.isChecked,"resume" to resume.isChecked,"retry" to retry.isChecked,"sha256" to hash.isChecked,"concurrent" to p,"retries" to r,"speed" to s*1024,
+                "backend" to (if(defaultBackend.selectedItemPosition==0)"System" else "Private"),"threads" to dt,"ua" to ua,
+                "metered" to allowMetered.isChecked,"roaming" to allowRoaming.isChecked,"charging" to requireCharging.isChecked,
+                "idle" to requireIdle.isChecked,"notifyCompleted" to notifyCompleted.isChecked,"targets" to targets,
+                "throttlePackages" to throttleRaw)
+            action{
+                settings.save(changes)
+                services.events().publish("ydownload",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed")
+            }
         })
         val formScroll=ui.scroll(form);val optionsScroll=ui.scroll(options)
         ui.body(page,taskPage);ui.body(page,formScroll);ui.body(page,optionsScroll)

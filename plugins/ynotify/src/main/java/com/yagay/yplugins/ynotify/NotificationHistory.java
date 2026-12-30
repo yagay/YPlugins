@@ -13,7 +13,7 @@ import java.util.*;
 /** Local history with per-event authenticated encryption using Common's Android Keystore.
  * Package, timestamps and event kind are index metadata; notification content is never plaintext on disk. */
 final class NotificationHistory extends SQLiteOpenHelper {
-    record Row(long id,String pkg,long time,String event,String category,boolean redacted,String title,String text){}
+    record Row(long id,String pkg,long time,String event,String category,boolean redacted,String title,String text,String kind){}
     private final YAndroidSecretBox crypto=new YAndroidSecretBox("hosted.ynotify");
     NotificationHistory(Context app){super(app,"hosted_ynotify.db",null,1);}
     @Override public void onCreate(SQLiteDatabase db){
@@ -37,10 +37,22 @@ final class NotificationHistory extends SQLiteOpenHelper {
         if(retention>0)getWritableDatabase().delete("events","observed < ?",new String[]{Long.toString(System.currentTimeMillis()-retention*86400000L)});
     }
     synchronized List<Row> latest(String filter,String packageFilter,int page)throws Exception{
+        return latest(filter,packageFilter,page,0L,"");
+    }
+    synchronized List<Row> latest(String filter,String packageFilter,int page,long sinceMs,String eventFilter)throws Exception{
         List<Row> out=new ArrayList<>();
         String query=filter.toLowerCase(Locale.ROOT);
-        String selection=packageFilter.isEmpty()?null:"pkg = ?";
-        String[] args=packageFilter.isEmpty()?null:new String[]{packageFilter};
+        StringBuilder where=new StringBuilder();
+        List<String> argList=new ArrayList<>();
+        if(!packageFilter.isEmpty()){where.append("pkg = ?");argList.add(packageFilter);}
+        if(sinceMs>0){if(where.length()>0)where.append(" AND ");where.append("observed >= ?");argList.add(Long.toString(sinceMs));}
+        if("posted".equals(eventFilter)||"removed".equals(eventFilter)){
+            if(where.length()>0)where.append(" AND ");where.append("event = ?");argList.add(eventFilter);
+        }else if("ui".equals(eventFilter)){
+            if(where.length()>0)where.append(" AND ");where.append("event NOT IN ('posted','removed')");
+        }
+        String selection=where.length()==0?null:where.toString();
+        String[] args=argList.isEmpty()?null:argList.toArray(new String[0]);
         var db=getReadableDatabase();
         try(var c=db.query("events",new String[]{"id","pkg","observed","event","category","redacted","scope","content"},selection,args,null,null,"observed DESC,id DESC",Math.max(0,(long)page*300)+",300")){
             while(c.moveToNext()&&out.size()<300){
@@ -49,11 +61,62 @@ final class NotificationHistory extends SQLiteOpenHelper {
                     var payload=new JSONObject(new String(crypto.decrypt(c.getString(6),c.getBlob(7)),StandardCharsets.UTF_8));
                     title=payload.optString("title","");text=payload.optString("text","");
                 }catch(java.security.GeneralSecurityException bad){title="[Encrypted content unavailable]";}
-                Row row=new Row(c.getLong(0),c.getString(1),c.getLong(2),c.getString(3),c.getString(4),c.getInt(5)!=0,title,text);
-                if(query.isEmpty()||(row.pkg()+" "+row.title()+" "+row.text()+" "+row.category()).toLowerCase(Locale.ROOT).contains(query))out.add(row);
+                boolean redacted=c.getInt(5)!=0;
+                String event=c.getString(3),category=c.getString(4);
+                Row row=new Row(c.getLong(0),c.getString(1),c.getLong(2),event,category,redacted,title,text,
+                    NotificationKind.classify(category,false,redacted,event));
+                if(query.isEmpty()||(row.pkg()+" "+row.title()+" "+row.text()+" "+row.category()+" "+row.kind()).toLowerCase(Locale.ROOT).contains(query))out.add(row);
             }
         }
         return out;
     }
+    /** Bounded export of decrypted rows for a user-requested JSON backup. */
+    synchronized List<Row> exportRows(int limit)throws Exception{
+        List<Row> out=new ArrayList<>();
+        try(var c=getReadableDatabase().query("events",new String[]{"id","pkg","observed","event","category","redacted","scope","content"},null,null,null,null,"observed DESC,id DESC",Integer.toString(Math.max(1,Math.min(limit,5000))))){
+            while(c.moveToNext()){
+                String title="",text="";
+                try{
+                    var payload=new JSONObject(new String(crypto.decrypt(c.getString(6),c.getBlob(7)),StandardCharsets.UTF_8));
+                    title=payload.optString("title","");text=payload.optString("text","");
+                }catch(java.security.GeneralSecurityException bad){title="[Encrypted content unavailable]";}
+                boolean redacted=c.getInt(5)!=0;
+                String event=c.getString(3),category=c.getString(4);
+                out.add(new Row(c.getLong(0),c.getString(1),c.getLong(2),event,category,redacted,title,text,
+                    NotificationKind.classify(category,false,redacted,event)));
+            }
+        }
+        return out;
+    }
+    /** Per-package counts for the history summary card: package, count, last observed time. */
+    synchronized List<String[]> appSummary(int limit){
+        List<String[]> out=new ArrayList<>();
+        try(var c=getReadableDatabase().rawQuery("SELECT pkg, COUNT(*) AS n, MAX(observed) AS last FROM events GROUP BY pkg ORDER BY last DESC LIMIT ?",new String[]{Integer.toString(Math.max(1,Math.min(limit,200)))})){
+            while(c.moveToNext()) out.add(new String[]{c.getString(0),Long.toString(c.getLong(1)),Long.toString(c.getLong(2))});
+        }
+        return out;
+    }
     synchronized void clear(){getWritableDatabase().delete("events",null,null);}
+    synchronized void deleteRow(long id){getWritableDatabase().delete("events","id = ?",new String[]{Long.toString(id)});}
+    synchronized long count(){
+        try(var c=getReadableDatabase().rawQuery("SELECT COUNT(*) FROM events",null)){
+            return c.moveToFirst()?c.getLong(0):0L;
+        }
+    }
+    synchronized long[] range(){
+        try(var c=getReadableDatabase().rawQuery("SELECT MIN(observed), MAX(observed) FROM events",null)){
+            if(c.moveToFirst()&&!c.isNull(0))return new long[]{c.getLong(0),c.getLong(1)};
+        }
+        return new long[]{0L,0L};
+    }
+    synchronized Map<String,Integer> kindCounts(){
+        Map<String,Integer> counts=new LinkedHashMap<>();
+        try(var c=getReadableDatabase().rawQuery("SELECT category, event, redacted FROM events",null)){
+            while(c.moveToNext()){
+                String kind=NotificationKind.classify(c.getString(0),false,c.getInt(2)!=0,c.getString(1));
+                counts.merge(kind,1,Integer::sum);
+            }
+        }
+        return counts;
+    }
 }

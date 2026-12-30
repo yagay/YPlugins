@@ -2,7 +2,17 @@
   "id": "ypower",
   "name": "YPower",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "hosted native configuration page",
+    "Root Doze/AppOps/standby/background-data/permission enhancement",
+    "recommended app registry",
+    "extended target-process observation hooks covering Java-layer security/command/file/debugger/property/permission providers",
+    "YPlugs host atrace native capture and security audit (replaces unsupported in-process ByteHook native library injection)",
+    "PowerDiagnostics rule catalog (~50 YSuite rules) with package scan/property/file/SELinux/debugger detection and JSON output",
+    "diagnostics center card (environment detection, rule catalog, diagnostic session toggle, report export, clear results, operation log)"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.ypower.YPowerRuntime",
   "legacyHookClasses": [
     {

@@ -2,7 +2,18 @@
   "id": "yminiguard",
   "name": "YMiniGuard",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "hosted native configuration page",
+    "background playback policies",
+    "system_server background STOP suppression and importance/resumed-state hooks",
+    "YPlugs host process state audit",
+    "OPlus flexible-window blacklist bypass and task-event hooks",
+    "OEM remote-playback audio stop suppression",
+    "notification-listener-driven media bridge recovery",
+    "three-tab app picker, lockKeepAlive toggle in target config, media observer card, diagnostic session toggle/JSON export, audit selected/first-background/batch packages, config JSON copy/import, notification listener settings entry and operation log"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.YMiniGuard.GuardRuntime",
   "legacyHookClasses": [
     {

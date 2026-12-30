@@ -11,6 +11,15 @@ with open(sys.argv[1]) as host_file, open("ycommon.lock.json") as plugin_file:
         raise SystemExit("YPlugs and YPlugins must lock the same Common SDK")
 LOCK
 host_commit=$(git -C "$host" rev-parse HEAD)
+python3 - "$host_commit" <<'HOSTLOCK'
+import json, sys
+lock = json.load(open("yplugs.lock.json"))
+commit = lock["commit"]
+if not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+    raise SystemExit("Invalid YPlugs lock commit")
+if commit != sys.argv[1]:
+    raise SystemExit("YPlugs host commit differs from yplugs.lock.json")
+HOSTLOCK
 commit=$(python3 -c 'import json; print(json.load(open("ycommon.lock.json"))["commit"])')
 [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || exit 2
 if [[ -d "$YCOMMON_HOSTED_CLASSPATH" ]]; then

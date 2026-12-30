@@ -11,6 +11,11 @@
       "id": "target_process",
       "purpose": "Observe configured process events",
       "required": false
+    },
+    {
+      "id": "root",
+      "purpose": "Apply user-requested app enhancement commands for a selected package",
+      "required": false
     }
   ]
 }

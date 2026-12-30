@@ -2,7 +2,17 @@
   "id": "ytaskmanager",
   "name": "YTaskManager",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "Root ps + /proc/stat CPU sampling with PID reuse awareness",
+    "system/GPU/network telemetry",
+    "confirmed force stop",
+    "SIGKILL, process details, pinning and parent-process navigation",
+    "legacy TaskManagerModule parity (deliberately installs no behavioral hooks to protect system_server)",
+    "sampling interval 1/2/5/10s, user/system/Linux category filters, sort direction, end-task confirmation, app label/package resolution",
+    "process details (status/cmdline/oom_score_adj/cgroup), copy details, launch app/app info, system/GPU/network sparkline history, network rate sorting and persisted config"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.YTaskManager.YTaskManagerSuiteRuntime",
   "legacyHookClasses": [
     {

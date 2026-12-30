@@ -2,7 +2,18 @@
   "id": "ynotify",
   "name": "YNotify",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "PARTIAL_HOSTED",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "hosted notification feed capture",
+    "per-package pause and redaction",
+    "legacy XML rule import",
+    "SQLite history",
+    "notification kind classification, search, detail and JSON export",
+    "target-process system_server/systemui/app UI event observer with clipboard overlay suppression",
+    "history time/event filters, per-app history view, diagnostics card and JSON export",
+    "per-app rule cards (pause/metadata-only/resume/select app), long-press delete/filter, detail dialog copy"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.YNotify.YNotifyRuntime",
   "legacyHookClasses": [
     {

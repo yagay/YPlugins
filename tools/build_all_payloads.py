@@ -1,75 +1,89 @@
-import subprocess, pathlib, json, sys, shutil, zipfile
+#!/usr/bin/env python3
+"""Local convenience wrapper around the authoritative tools/build-plugin.sh.
 
-def main():
-    sdk_dir = pathlib.Path('C:/Users/jieei/AndroidStudioProjects/YPlugs/app/build/ycommon/hosted-classpath')
-    android_jar = 'C:/Users/jieei/AppData/Local/Android/Sdk/platforms/android-37.0/android.jar'
-    d8_jar = 'C:/Users/jieei/AppData/Local/Android/Sdk/build-tools/36.0.0/lib/d8.jar'
-    aapt2_exe = 'C:/Users/jieei/AppData/Local/Android/Sdk/build-tools/36.0.0/aapt2.exe'
-    gradle_bat = 'C:/Users/jieei/AndroidStudioProjects/YPlugs/gradlew.bat'
-    java_exe = 'C:/Program Files/Android/Android Studio/jbr/bin/java.exe'
+All security checks (manifest, extras allowlist, forbidden legacy API scan,
+SDK class isolation, single-DEX check and unit tests) live in build-plugin.sh.
+This script only discovers toolchain paths from the environment and loops over
+plugins; it never hardcodes machine-specific paths or bypasses validation.
+"""
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
 
-    tsv = (sdk_dir / 'classpath.tsv').read_text(encoding='utf-8')
-    jars = [str(sdk_dir / line.split('\t')[1]) for line in tsv.splitlines() if line.strip()]
-    win_cp = ';'.join(jars)
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-    all_plugins = ['ydiag', 'ydownload', 'yentrycleaner', 'yfiles', 'yfloat', 'yminiguard', 'ynfc', 'ynotify', 'yparam', 'ypower', 'ytaskmanager']
 
-    for plugin in all_plugins:
-        out = pathlib.Path(f'build/{plugin}')
-        if out.exists(): shutil.rmtree(out)
-        (out/'classes').mkdir(parents=True, exist_ok=True)
-        (out/'dex').mkdir(parents=True, exist_ok=True)
-        (out/'extras').mkdir(parents=True, exist_ok=True)
-        (out/'generated-r').mkdir(parents=True, exist_ok=True)
+def find_sdk_root() -> pathlib.Path | None:
+    for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        value = os.environ.get(key)
+        if value and pathlib.Path(value).is_dir():
+            return pathlib.Path(value)
+    for candidate in (
+        pathlib.Path.home() / "AppData/Local/Android/Sdk",
+        pathlib.Path("/opt/android-sdk"),
+        pathlib.Path("/usr/local/lib/android/sdk"),
+    ):
+        if candidate.is_dir():
+            return candidate
+    return None
 
-        # Check res
-        res_dir = pathlib.Path(f'plugins/{plugin}/src/main/res')
-        if res_dir.exists():
-            pkg = f'com.yagay.yplugins.{plugin.replace("-", "_")}.resources'
-            rf = pathlib.Path(f'plugins/{plugin}/resource-package.txt')
-            if rf.exists(): pkg = rf.read_text().strip()
-            manifest_xml = f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}"><application android:hasCode="false"/></manifest>'
-            (out/'resource-manifest.xml').write_text(manifest_xml)
-            subprocess.run([aapt2_exe, 'compile', '--dir', str(res_dir), '-o', str(out/'compiled-res.zip')], check=True)
-            subprocess.run([aapt2_exe, 'link', '-I', android_jar, '--manifest', str(out/'resource-manifest.xml'), '--min-sdk-version', '31', '--target-sdk-version', '37', '--java', str(out/'generated-r'), '-o', str(out/'extras/resources.apk'), str(out/'compiled-res.zip')], check=True)
 
-        kt_dir = pathlib.Path(f'plugins/{plugin}/src/main/kotlin')
-        if kt_dir.exists():
-            plugin_abs = pathlib.Path(f'plugins/{plugin}').resolve()
-            classpath_abs = sdk_dir.resolve()
-            gen_r_abs = (out/'generated-r').resolve()
+def discover(name: str, env_key: str, candidates: list[pathlib.Path]) -> str:
+    value = os.environ.get(env_key)
+    if value:
+        return value
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    raise SystemExit(f"Missing {name}: set {env_key} to the full path")
 
-            subprocess.run([gradle_bat, '-p', 'tools/payload-compiler', '--no-daemon', ':assembleRelease',
-                            f'-PpayloadDir={plugin_abs}', f'-PhostedClasspath={classpath_abs}', f'-PgeneratedR={gen_r_abs}'], check=True)
-            aar = pathlib.Path('tools/payload-compiler/build/outputs/aar/hosted-payload-release.aar')
-            if not aar.exists(): raise RuntimeError(f'AAR missing for {plugin}')
-            with zipfile.ZipFile(aar) as zf:
-                zf.extract('classes.jar', out)
-            shutil.move(out/'classes.jar', out/'plugin.jar')
-        else:
-            sources = [str(p) for p in (pathlib.Path(f'plugins/{plugin}/src/main/java')).rglob('*.java')]
-            sources += [str(p) for p in (out/'generated-r').rglob('*.java')]
-            if not sources: continue
 
-            sources_file = out/'sources.txt'
-            sources_file.write_text('\n'.join(sources))
+def main() -> int:
+    os.chdir(ROOT)
+    sdk = find_sdk_root()
+    sdk_candidates = sorted(sdk.glob("platforms/android-37*/android.jar"), reverse=True) if sdk else []
+    # Prefer the newest build-tools: older D8 cannot read Java 17 class files (major 61).
+    d8_candidates = (
+        sorted(sdk.glob("build-tools/*/d8"), reverse=True)
+        + sorted(sdk.glob("build-tools/*/d8.bat"), reverse=True)
+    ) if sdk else []
+    android_jar = discover("API 37 android.jar", "ANDROID_JAR", sdk_candidates)
+    d8 = discover("D8", "D8", d8_candidates)
+    classpath = os.environ.get("YCOMMON_HOSTED_CLASSPATH")
+    if not classpath:
+        raise SystemExit(
+            "Missing YCOMMON_HOSTED_CLASSPATH: export the verified YPlugs hosted classpath "
+            "(see tools/prepare-sdk.sh or YPlugs :app:ycommonExportHostedClasspath)"
+        )
+    # Fail fast with the full SDK inventory checksum verification.
+    subprocess.run([sys.executable, "tools/check-hosted-sdk.py", classpath], check=True, stdout=subprocess.DEVNULL)
 
-            cmd_javac = ['javac', '--release', '17', '-classpath', f'{android_jar};{win_cp}', '-d', str(out/'classes'), f'@{sources_file}']
-            subprocess.run(cmd_javac, check=True)
-            subprocess.run(['jar', 'cf', str(out/'plugin.jar'), '-C', str(out/'classes'), '.'], check=True)
+    env = os.environ.copy()
+    env.update({"ANDROID_JAR": android_jar, "D8": d8, "YCOMMON_HOSTED_CLASSPATH": classpath})
+    env.setdefault("GRADLE", "gradle")
 
-        # D8 via java -cp d8.jar
-        d8_cmd = [java_exe, '-cp', d8_jar, 'com.android.tools.r8.D8', '--min-api', '31', '--lib', android_jar]
-        for j in jars:
-            d8_cmd.extend(['--classpath', j])
-        d8_cmd.extend(['--output', str(out/'dex'), str(out/'plugin.jar')])
-        subprocess.run(d8_cmd, check=True)
+    plugins = [p for p in sorted((ROOT / "plugins").iterdir()) if (p / "manifest.json").is_file()]
+    wanted = set(sys.argv[1:])
+    if wanted:
+        plugins = [p for p in plugins if p.name in wanted]
+        unknown = wanted - {p.name for p in plugins}
+        if unknown:
+            raise SystemExit(f"Unknown plugin id(s): {', '.join(sorted(unknown))}")
 
-        # Write manifest
-        manifest = json.load(open(f'plugins/{plugin}/manifest.json'))
-        manifest['sdkVersion'] = json.load(open('ycommon.lock.json'))['version']
-        (out/'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
-        print(f'Successfully compiled payload: {plugin}')
+    bash_exe = shutil.which("bash") or "bash"
+    failed = []
+    for plugin in plugins:
+        result = subprocess.run([bash_exe, "tools/build-plugin.sh", plugin.name], env=env)
+        if result.returncode != 0:
+            failed.append(plugin.name)
+    if failed:
+        print("FAILED=" + ",".join(failed), file=sys.stderr)
+        return 1
+    print("ALL_OK")
+    return 0
 
-if __name__ == '__main__':
-    main()
+
+if __name__ == "__main__":
+    raise SystemExit(main())

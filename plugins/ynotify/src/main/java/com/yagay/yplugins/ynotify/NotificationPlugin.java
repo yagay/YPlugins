@@ -9,6 +9,7 @@ import com.yagay.common.sdk.config.YConfigStore;
 import com.yagay.common.sdk.plugin.YPluginProtocol;
 import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
+import com.yagay.common.sdk.plugin.hosted.YHostedTargetSpec;
 import com.yagay.common.services.hosted.YHostedServices;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -24,13 +25,16 @@ public final class NotificationPlugin implements YHostedPlugin {
     private YTaskScope worker;
     private NotificationHistory history;
     private volatile AutoCloseable capture;
+    private volatile AutoCloseable pendingExport;
+    private Context application;
     private final java.util.concurrent.atomic.AtomicLong captureEpoch=new java.util.concurrent.atomic.AtomicLong();
     private volatile int retention=90;
     @Override public AutoCloseable start(Context application,YCommon common, YHostedPluginAccess access)throws Exception{
+        this.application=application;
         this.common=common;
         services=YHostedServices.forPlugin(common, access);
         config=services.config("ynotify",Map.of("capture",false,"allApps",false,"packages","","content",false,"retention",90,
-            "ignoredPackages","","redactedPackages",""));
+            "ignoredPackages","","redactedPackages","","uiHooks",false,"hideClipboardOverlay",false));
         history=new NotificationHistory(application);
         worker=new YTaskScope("ynotify",1,256);
         active.set(true);
@@ -176,6 +180,69 @@ public final class NotificationPlugin implements YHostedPlugin {
     }
 
     private static String preview(String text){return text.length()>180?text.substring(0,180)+"…":text;}
+
+    private void updateAppRule(View page, android.widget.TextView status, String pkg, String mode, boolean zh, Runnable onDone) {
+        if (!YPluginProtocol.validPackage(pkg)) {
+            status.setText(zh ? "请输入有效的应用包名" : "Enter a valid application package");
+            return;
+        }
+        try {
+            worker.submit(() -> {
+                try {
+                    if (!active.get()) return null;
+                    var old = config.refresh();
+                    var ignored = packages(old.values().text("ignoredPackages", ""));
+                    var redacted = packages(old.values().text("redactedPackages", ""));
+                    if ("ignore".equals(mode)) { ignored.add(pkg); redacted.remove(pkg); }
+                    else if ("redact".equals(mode)) { redacted.add(pkg); ignored.remove(pkg); }
+                    else { ignored.remove(pkg); redacted.remove(pkg); }
+                    String ignoredText = String.join(",", ignored);
+                    String redactedText = String.join(",", redacted);
+                    if (ignored.size() > 512 || redacted.size() > 512 || ignoredText.length() > 8192 || redactedText.length() > 8192)
+                        throw new IllegalArgumentException("app rule limit");
+                    if (config.patch(old.revision(), Map.of("ignoredPackages", ignoredText, "redactedPackages", redactedText)) == YConfigStore.Result.STALE)
+                        throw new IllegalStateException("settings changed");
+                    applyCapture();
+                    page.post(() -> {
+                        status.setText("ignore".equals(mode) ? (zh ? "已暂停此应用采集" : "Capture paused for this app")
+                                : "redact".equals(mode) ? (zh ? "此应用仅保留元数据" : "Metadata only for this app")
+                                : (zh ? "已恢复此应用采集" : "Capture resumed for this app"));
+                        if (onDone != null) onDone.run();
+                    });
+                } catch (Exception error) {
+                    page.post(() -> status.setText(zh ? "无法保存应用规则" : "Could not save app rule"));
+                }
+                return null;
+            });
+        } catch (RuntimeException busy) {
+            status.setText(zh ? "任务繁忙" : "Busy");
+        }
+    }
+
+    @Override public List<YHostedTargetSpec> targetHooks(){
+        var v=config.snapshot().values();
+        if(!v.flag("capture",false)||!v.flag("uiHooks",false))return List.of();
+        List<YHostedTargetSpec> out=new ArrayList<>();
+        Map<String,String> systemServer=new TreeMap<>();
+        systemServer.put("enabled","true");systemServer.put("scope","system_server");
+        out.add(new YHostedTargetSpec("android","system_server",NotifyTarget.class.getName(),systemServer));
+        Map<String,String> systemUi=new TreeMap<>();
+        systemUi.put("enabled","true");systemUi.put("scope","systemui");
+        systemUi.put("hideClipboardOverlay",Boolean.toString(v.flag("hideClipboardOverlay",false)));
+        out.add(new YHostedTargetSpec("com.android.systemui","com.android.systemui",NotifyTarget.class.getName(),systemUi));
+        try{
+            int added=0;
+            for(String pkg:packages(v.text("packages",""))){
+                if(added>=16)break;
+                Map<String,String> target=new TreeMap<>();
+                target.put("enabled","true");target.put("scope","app");
+                out.add(new YHostedTargetSpec(pkg,pkg,NotifyTarget.class.getName(),target));
+                added++;
+            }
+        }catch(IllegalArgumentException ignored){}
+        return out;
+    }
+
     @Override public View createPage(Context context){
         boolean zh=context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui=new YHostedViews(context);
@@ -190,33 +257,77 @@ public final class NotificationPlugin implements YHostedPlugin {
         var enabled=ui.switchControl(zh?"保存通知历史":"Save notification history",values.flag("capture",false));
         var all=ui.switchControl(zh?"捕获所有应用":"Capture all apps",values.flag("allApps",false));
         var content=ui.switchControl(zh?"保存通知正文（本地加密）":"Save notification content (local encryption)",values.flag("content",false));
+        var uiHooks=ui.switchControl(zh?"启用目标进程界面事件观测（Toast/弹窗/悬浮通知）":"Observe UI surfaces in target processes (Toast/dialog/heads-up)",values.flag("uiHooks",false));
+        var hideClipboard=ui.switchControl(zh?"抑制 SystemUI 剪贴板浮层":"Suppress SystemUI clipboard overlay",values.flag("hideClipboardOverlay",false));
         var targets=ui.search(zh?"指定包名，逗号分隔":"Selected package names, comma separated");
         targets.setText(values.text("packages",""));
         List<Integer> days=List.of(7,30,90,0);
         var retentionPicker=ui.choices(zh?List.of("保留 7 天","保留 30 天","保留 90 天","永久保留"):List.of("Keep 7 days","Keep 30 days","Keep 90 days","Keep indefinitely"));
         retentionPicker.setSelection(Math.max(0,days.indexOf(values.integer("retention",90))));
         group.addView(ui.summary(zh?"通知权限在 YPlugs 状态页统一授权。默认不采集，正文不会写入诊断日志或发送到网络。":"Authorize notification access in YPlugs Status. Capture is off by default; content is never sent to network or diagnostic logs."));
-        group.addView(enabled);group.addView(all);group.addView(content);group.addView(targets);group.addView(retentionPicker);
+        group.addView(enabled);group.addView(all);group.addView(content);group.addView(uiHooks);group.addView(hideClipboard);group.addView(targets);group.addView(retentionPicker);
         var search=ui.search(zh?"在最近历史中搜索":"Search recent history");
         var appFilter=ui.search(zh?"按包名精确筛选（可空）":"Filter exact package (optional)");
+        var kindValues=List.of("all","standard","message","call","alarm","media","progress","system","ongoing","removed");
+        var kindPicker=ui.choices(zh?List.of("类型：全部","标准","消息","通话","闹钟","媒体","进度","系统","常驻","已移除"):List.of("Kind: all","Standard","Message","Call","Alarm","Media","Progress","System","Ongoing","Removed"));
+        var timeValues=List.of(0L,24L*3600000L,7L*86400000L,30L*86400000L);
+        var timePicker=ui.choices(zh?List.of("时间：全部","最近 24 小时","最近 7 天","最近 30 天"):List.of("Time: all","Last 24 hours","Last 7 days","Last 30 days"));
+        var eventValues=List.of("","posted","removed","ui");
+        var eventPicker=ui.choices(zh?List.of("事件：全部","通知发布","通知移除","界面事件"):List.of("Event: all","Posted","Removed","UI surfaces"));
+        var appSummary=ui.summary(zh?"应用统计：暂无":"Apps: none");
+        var diagnosticStatus=ui.summary(zh?"诊断信息：尚未刷新":"Diagnostics: not refreshed");
         var list=ui.list();
         var rows=new ArrayList<NotificationHistory.Row>();
+        final List<String[]> appRows=new ArrayList<>();
         var historyPage=new AtomicInteger();
         Runnable refresh=()->{
             if(!active.get())return;
             String q=search.getText().toString().trim(),pkg=appFilter.getText().toString().trim();
+            String kind=kindValues.get(Math.max(0,kindPicker.getSelectedItemPosition()));
+            String eventFilter=eventValues.get(Math.max(0,eventPicker.getSelectedItemPosition()));
+            long window=timeValues.get(Math.max(0,timePicker.getSelectedItemPosition()));
+            long sinceMs=window<=0L?0L:System.currentTimeMillis()-window;
             int requestedPage=historyPage.get();
             try{worker.submit(()->{
                 try{
-                    var result=history.latest(q,pkg,requestedPage);
+                    var result=history.latest(q,pkg,requestedPage,sinceMs,eventFilter);
+                    var summary=history.appSummary(12);
+                    var filtered=result.stream().filter(row->NotificationKind.matches(kind,row.kind())).collect(java.util.stream.Collectors.toList());
+                    long total=history.count();
+                    long[] range=history.range();
+                    var kinds=history.kindCounts();
                     page.post(()->{
                         if(!active.get()||historyPage.get()!=requestedPage)return;
-                        rows.clear();rows.addAll(result);
+                        rows.clear();rows.addAll(filtered);
+                        appRows.clear();appRows.addAll(summary);
                         var format=java.text.DateFormat.getDateTimeInstance();
-                        ui.setRows(list,result.stream().map(row->row.pkg()+" · "+format.format(new Date(row.time()))+" · "+row.event()+"\n"+
+                        ui.setRows(list,filtered.stream().map(row->row.pkg()+" · "+format.format(new Date(row.time()))+" · "+row.event()+" · "+row.kind()+"\n"+
                             (row.redacted()?(zh?"已隐藏正文":"Content redacted"):preview(row.title()+" "+row.text()))).collect(java.util.stream.Collectors.toList()));
+                        var summaryText=new StringBuilder(zh?"应用统计：":"Apps: ");
+                        for(String[] item:summary){
+                            if(summaryText.length()>(zh?5:6))summaryText.append(" | ");
+                            summaryText.append(item[0]).append(" ×").append(item[1]);
+                        }
+                        if(summary.isEmpty())summaryText.append(zh?"暂无":"none");
+                        appSummary.setText(summaryText.toString());
+                        var kindsText=new StringBuilder();
+                        for(var entry:kinds.entrySet()){
+                            if(kindsText.length()>0)kindsText.append(" · ");
+                            kindsText.append(entry.getKey()).append(' ').append(entry.getValue());
+                        }
+                        var v=config.snapshot().values();
+                        var diag=new StringBuilder();
+                        diag.append(zh?"监听权限：":"Listener: ").append(services.notificationListenerAuthorized()?(zh?"已授权":"authorized"):(zh?"未授权":"not authorized"));
+                        diag.append(" · ").append(zh?"历史采集：":"Capture: ").append(v.flag("capture",false)?(zh?"开启":"on"):(zh?"关闭":"off"));
+                        diag.append(" · ").append(zh?"正文保存：":"Content: ").append(v.flag("content",false)?(zh?"开启":"on"):(zh?"关闭":"off"));
+                        diag.append(" · ").append(zh?"保留天数：":"Retention: ").append(v.integer("retention",90)==0?(zh?"永久":"forever"):v.integer("retention",90)+"d");
+                        diag.append("\n").append(zh?"总记录：":"Total rows: ").append(total);
+                        if(range[1]>0)diag.append(" · ").append(zh?"最早 ":"oldest ").append(format.format(new Date(range[0])))
+                            .append(" · ").append(zh?"最新 ":"latest ").append(format.format(new Date(range[1])));
+                        if(kindsText.length()>0)diag.append("\n").append(zh?"类型分布：":"Kinds: ").append(kindsText);
+                        diagnosticStatus.setText(diag.toString());
                         status.setText((services.notificationListenerAuthorized()?(zh?"通知权限已授权":"Listener authorized"):(zh?"通知权限未授权":"Listener not authorized"))+
-                            " · "+(zh?"页 ":"Page ")+(requestedPage+1)+" · "+result.size()+" · "+(zh?"采集丢弃":"Capture drops")+": "+dropped.get());
+                            " · "+(zh?"页 ":"Page ")+(requestedPage+1)+" · "+filtered.size()+" · "+(zh?"采集丢弃":"Capture drops")+": "+dropped.get());
                     });
                 }catch(Exception e){page.post(()->status.setText(zh?"读取历史失败":"History unavailable"));}
                 return null;
@@ -224,6 +335,45 @@ public final class NotificationPlugin implements YHostedPlugin {
         };
         group.addView(ui.button(zh?"导入旧版应用规则":"Import legacy app rules",()->
             importAppRules(ui,page,status,zh,refresh)));
+        var ruleCard=ui.card(settingsPage);
+        ruleCard.addView(ui.label(zh?"应用采集规则":"App capture rules"));
+        ruleCard.addView(ui.summary(zh?"按包名暂停采集或仅保留元数据（不保存正文）。修改立即生效。":"Pause capture or keep metadata only per package. Changes apply immediately."));
+        var rulePkg=ui.search(zh?"应用包名 (com.example.app)":"Application package (com.example.app)");
+        ruleCard.addView(rulePkg);
+        var ruleStatus=ui.summary("");
+        Runnable renderRules=()->{
+            var rv=config.snapshot().values();
+            String ignoredText=rv.text("ignoredPackages",""), redactedText=rv.text("redactedPackages","");
+            ruleStatus.setText((zh?"暂停采集：":"Paused: ")+(ignoredText.isEmpty()?(zh?"无":"none"):ignoredText)
+                +"\n"+(zh?"仅保留元数据：":"Metadata only: ")+(redactedText.isEmpty()?(zh?"无":"none"):redactedText));
+        };
+        renderRules.run();
+        ruleCard.addView(ruleStatus);
+        ruleCard.addView(ui.button(zh?"暂停采集此应用":"Pause capture for this app",()->
+            updateAppRule(page,status,rulePkg.getText().toString().trim(),"ignore",zh,renderRules)));
+        ruleCard.addView(ui.button(zh?"仅保留元数据":"Keep metadata only",()->
+            updateAppRule(page,status,rulePkg.getText().toString().trim(),"redact",zh,renderRules)));
+        ruleCard.addView(ui.button(zh?"恢复采集此应用":"Resume capture for this app",()->
+            updateAppRule(page,status,rulePkg.getText().toString().trim(),"allow",zh,renderRules)));
+        ruleCard.addView(ui.button(zh?"选择已安装应用":"Pick installed app",()->{
+            try{worker.submit(()->{
+                var pm=context.getPackageManager();
+                var entries=new ArrayList<String[]>();
+                for(var info:pm.getInstalledApplications(0)){
+                    entries.add(new String[]{pm.getApplicationLabel(info).toString(),info.packageName});
+                }
+                entries.sort(Comparator.comparing((String[] a)->a[0].toLowerCase(Locale.ROOT)).thenComparing(a->a[1]));
+                String[] labels=new String[entries.size()];
+                for(int i=0;i<entries.size();i++)labels[i]=entries.get(i)[0]+" ("+entries.get(i)[1]+")";
+                page.post(()->{
+                    if(entries.isEmpty()){status.setText(zh?"无可选应用":"No apps available");return;}
+                    ui.dialog(zh?"选择应用":"Select app","").setMessage(null)
+                        .setNegativeButton(android.R.string.cancel,null)
+                        .setItems(labels,(d,w)->rulePkg.setText(entries.get(w)[1])).show();
+                });
+                return null;
+            });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+        }));
         group.addView(ui.button(zh?"保存采集设置":"Save capture settings",()->{
             boolean on=enabled.isChecked(),any=all.isChecked(),body=content.isChecked();
             int keep=days.get(retentionPicker.getSelectedItemPosition());
@@ -239,15 +389,61 @@ public final class NotificationPlugin implements YHostedPlugin {
             try{worker.submit(()->{
                 try{
                     var old=config.refresh();
-                    if(config.patch(old.revision(),Map.of("capture",on,"allApps",any,"content",body,"packages",names,"retention",keep))==YConfigStore.Result.STALE)
+                    if(config.patch(old.revision(),Map.of("capture",on,"allApps",any,"content",body,"packages",names,"retention",keep,
+                        "uiHooks",uiHooks.isChecked(),"hideClipboardOverlay",hideClipboard.isChecked()))==YConfigStore.Result.STALE)
                         throw new IllegalStateException("settings busy");
                     applyCapture();history.prune(keep);
+                    services.events().publish("ynotify",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed");
                     page.post(refresh);
                 }catch(Exception e){page.post(()->status.setText(zh?"无法保存设置":"Could not save settings"));}
                 return null;
             });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
         }));
         historyControls.addView(search);historyControls.addView(appFilter);
+        historyControls.addView(kindPicker);historyControls.addView(timePicker);historyControls.addView(eventPicker);
+        historyControls.addView(appSummary);
+        historyControls.addView(ui.button(zh?"按应用查看历史":"Browse history by app",()->{
+            if(appRows.isEmpty()){status.setText(zh?"暂无应用统计":"No app statistics yet");return;}
+            var labels=new ArrayList<String>();
+            var format=java.text.DateFormat.getDateTimeInstance();
+            for(String[] item:appRows)labels.add(item[0]+" · ×"+item[1]+" · "+format.format(new Date(Long.parseLong(item[2]))));
+            ui.dialog(zh?"选择应用查看历史":"Choose app history","").setMessage(null)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setItems(labels.toArray(new String[0]),(d,w)->{
+                    appFilter.setText(appRows.get(w)[0]);
+                    historyPage.set(0);
+                    refresh.run();
+                }).show();
+        }));
+        historyControls.addView(ui.label(zh?"诊断与采集状态":"Diagnostics & capture status"));
+        historyControls.addView(diagnosticStatus);
+        historyControls.addView(ui.button(zh?"导出诊断报告 JSON":"Export diagnostics JSON",()->{
+            if(!active.get())return;
+            if(!services.capabilityGranted("documents")){status.setText(zh?"请在 YPlugs 为 YNotify 授权文件夹访问":"Grant YNotify folder access in YPlugs");return;}
+            try{worker.submit(()->{
+                try{
+                    long total=history.count();long[] range=history.range();
+                    var report=new org.json.JSONObject();
+                    report.put("generatedAt",System.currentTimeMillis());
+                    report.put("listenerAuthorized",services.notificationListenerAuthorized());
+                    report.put("dropped",dropped.get());
+                    report.put("totalRows",total);
+                    report.put("oldest",range[0]);report.put("latest",range[1]);
+                    report.put("kinds",new org.json.JSONObject(new TreeMap<>(history.kindCounts())));
+                    report.put("config",new org.json.JSONObject(config.snapshot().values().snapshot()));
+                    String json=report.toString(2);
+                    pendingExport=services.requestTree(selection->{
+                        if(selection.tree()==null||!selection.writable()){page.post(()->status.setText(zh?"目录没有写权限":"Folder write access unavailable"));return;}
+                        try{worker.submit(()->{
+                            try{writeNamedJson(selection.tree(),"YNotify-diagnostics-"+System.currentTimeMillis()+".json",json);
+                                page.post(()->status.setText(zh?"诊断报告已导出":"Diagnostics exported"));}
+                            catch(Exception error){page.post(()->status.setText(zh?"导出失败":"Export failed"));}
+                            return null;});}catch(RuntimeException busy){page.post(()->status.setText(zh?"任务繁忙":"Busy"));}
+                    });
+                }catch(Exception e){page.post(()->status.setText(zh?"导出失败":"Export failed"));}
+                return null;
+            });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+        }));
         historyControls.addView(ui.summary(zh?"每页读取 300 条，搜索当前页；翻页可查看更早记录。":"300 records per page; search this page, or browse older records."));
         historyControls.addView(ui.button(zh?"刷新 / 搜索":"Refresh / search",()->{historyPage.set(0);refresh.run();}));
         historyControls.addView(ui.button(zh?"上一页":"Previous page",()->{historyPage.updateAndGet(i->Math.max(0,i-1));refresh.run();}));
@@ -256,6 +452,38 @@ public final class NotificationPlugin implements YHostedPlugin {
             .setPositiveButton(android.R.string.ok,(d,w)->{
                 try{worker.submit(()->{history.clear();historyPage.set(0);page.post(refresh);return null;});}catch(RuntimeException ignored){}
             }).show()));
+        historyControls.addView(ui.button(zh?"导出历史 JSON":"Export history JSON",()->{
+            if(!active.get())return;
+            if(!services.capabilityGranted("documents")){status.setText(zh?"请在 YPlugs 为 YNotify 授权文件夹访问":"Grant YNotify folder access in YPlugs");return;}
+            status.setText(zh?"准备导出…":"Preparing export…");
+            try{worker.submit(()->{
+                try{
+                    var exported=history.exportRows(5000);
+                    var array=new org.json.JSONArray();
+                    for(var row:exported){
+                        var item=new org.json.JSONObject();
+                        item.put("package",row.pkg());item.put("time",row.time());item.put("event",row.event());
+                        item.put("category",row.category());item.put("kind",row.kind());item.put("redacted",row.redacted());
+                        if(!row.redacted()){item.put("title",row.title());item.put("text",row.text());}
+                        array.put(item);
+                    }
+                    String json=array.toString(2);
+                    pendingExport=services.requestTree(selection->{
+                        if(selection.tree()==null||!selection.writable()){page.post(()->status.setText(zh?"目录没有写权限":"Folder write access unavailable"));return;}
+                        try{
+                            worker.submit(()->{
+                                try{
+                                    writeJson(selection.tree(),json);
+                                    page.post(()->status.setText(zh?"历史已导出":"History exported"));
+                                }catch(Exception error){page.post(()->status.setText(zh?"导出失败":"Export failed"));}
+                                return null;
+                            });
+                        }catch(RuntimeException busy){page.post(()->status.setText(zh?"任务繁忙":"Busy"));}
+                    });
+                }catch(Exception e){page.post(()->status.setText(zh?"导出失败":"Export failed"));}
+                return null;
+            });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+        }));
         ui.body(page,list);ui.body(page,settingsScroll);
         settingsScroll.setVisibility(View.GONE);
         mode.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
@@ -271,12 +499,54 @@ public final class NotificationPlugin implements YHostedPlugin {
         list.setOnItemClickListener((parent,v,pos,id)->{
             if(pos<0||pos>=rows.size())return;
             var row=rows.get(pos);
-            ui.dialog(row.pkg(),new Date(row.time())+"\n"+row.event()+" / "+row.category()+"\n\n"+row.title()+"\n"+row.text())
+            var format=java.text.DateFormat.getDateTimeInstance();
+            var detail=new StringBuilder();
+            detail.append(zh?"时间：":"Time: ").append(format.format(new Date(row.time()))).append('\n');
+            detail.append(zh?"应用：":"Package: ").append(row.pkg()).append('\n');
+            detail.append(zh?"事件：":"Event: ").append(row.event()).append(" / ").append(row.category()).append(" / ").append(row.kind()).append('\n');
+            if(row.redacted())detail.append(zh?"正文：已隐藏（仅元数据）":"Content: redacted (metadata only)").append('\n');
+            else detail.append('\n').append(row.title()).append('\n').append(row.text());
+            ui.dialog(row.pkg(),detail.toString())
                 .setPositiveButton(android.R.string.ok,null)
                 .setNeutralButton(zh?"应用采集规则":"App capture rule",(dialog,which)->
-                    editAppRule(ui,page,status,row.pkg(),zh,refresh)).show();
+                    editAppRule(ui,page,status,row.pkg(),zh,refresh))
+                .setNegativeButton(zh?"复制全文":"Copy all",(dialog,which)->{
+                    var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YNotify",row.title()+"\n"+row.text()));
+                    status.setText(zh?"已复制通知内容":"Notification copied");
+                }).show();
+        });
+        list.setOnItemLongClickListener((parent,v,pos,id)->{
+            if(pos<0||pos>=rows.size())return false;
+            var row=rows.get(pos);
+            String[] actions=zh?new String[]{"仅看此应用","删除此记录","暂停此应用采集","仅保留此应用元数据"}:new String[]{"Only this app","Delete record","Pause this app","Metadata only for this app"};
+            ui.dialog(row.pkg(),"").setMessage(null).setNegativeButton(android.R.string.cancel,null)
+                .setItems(actions,(dialog,which)->{
+                    switch(which){
+                        case 0 -> { appFilter.setText(row.pkg()); historyPage.set(0); refresh.run(); }
+                        case 1 -> { try{worker.submit(()->{history.deleteRow(row.id());page.post(()->{status.setText(zh?"记录已删除":"Record deleted");refresh.run();});return null;});}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");} }
+                        case 2 -> updateAppRule(page,status,row.pkg(),"ignore",zh,null);
+                        case 3 -> updateAppRule(page,status,row.pkg(),"redact",zh,null);
+                    }
+                }).show();
+            return true;
         });
         page.post(refresh);
         return page;
+    }
+    private void writeJson(android.net.Uri tree,String json)throws Exception{
+        writeNamedJson(tree,"YNotify-"+System.currentTimeMillis()+".json",json);
+    }
+    private void writeNamedJson(android.net.Uri tree,String name,String json)throws Exception{
+        var root=services.openTree(application,tree).root();
+        var resolver=application.getContentResolver();
+        if(resolver.getPersistedUriPermissions().stream().noneMatch(grant->tree.equals(grant.getUri())&&grant.isWritePermission()))
+            throw new java.io.IOException("write grant unavailable");
+        var document=android.provider.DocumentsContract.createDocument(resolver,root,"application/json",name);
+        if(document==null)throw new java.io.IOException("document unavailable");
+        try(var out=resolver.openOutputStream(document,"w")){
+            if(out==null)throw new java.io.IOException("stream unavailable");
+            out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
     }
 }

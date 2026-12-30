@@ -2,7 +2,17 @@
   "id": "yfloat",
   "name": "YFloat",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "hosted native configuration page",
+    "floating preview and position/clip policy",
+    "secure screenshot lease hook in target process",
+    "YPlugs host OCR engine status and recognition bridge with SAF image selection",
+    "source-accurate OCR word selection using ported OcrSelectionText span alignment",
+    "accessibility permission status and settings shortcut via host services",
+    "OCR result card (edit/copy/export TXT/history/clear), 4 PP-OCR model specs, floating preview size/opacity/edge/vertical position settings, text menu item count, overlay/accessibility settings shortcuts and operation log"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.YFloat.YFloatSuiteRuntime",
   "legacyHookClasses": [
     {

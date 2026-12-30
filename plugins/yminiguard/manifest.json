@@ -16,6 +16,11 @@
       "id": "notification_listener",
       "purpose": "Subscribe to selected media notifications",
       "required": false
+    },
+    {
+      "id": "root",
+      "purpose": "Delegate process state audit to YPlugs host",
+      "required": false
     }
   ]
 }

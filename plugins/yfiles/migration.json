@@ -2,7 +2,17 @@
   "id": "yfiles",
   "name": "YFiles",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "PARTIAL_HOSTED",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "SAF browse/search/create/rename/delete/copy/move/ZIP",
+    "atomic replace with backup and rollback",
+    "target-process DocumentsUI and picker intent policy hook",
+    "full parity with YSuite YFilesModule (patch-first SAF; no root file-provider hooks in legacy runtime)",
+    "in-list sorting (name/date/size/type, direction, folders first, hide dotfiles)",
+    "new file creation via SAF",
+    "file properties dialog with copy, bookmark management and picker config"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.yfiles.YFilesSuiteRuntime",
   "legacyHookClasses": [
     {

@@ -2,7 +2,20 @@
   "id": "yentrycleaner",
   "name": "YEntryCleaner",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "hosted native configuration page",
+    "Root pm enable/disable single component",
+    "system_server queryIntentActivities discovery filter and priority sorting",
+    "category rules and display-mode configuration",
+    "YPlugs host component state audit",
+    "system_server ComponentStateGuard state restoration with persisted disabled keys",
+    "browser deep-link candidate catalog",
+    "hosted REFRESH_TOPIC config propagation (replaces YSuite runtime probe bridge)",
+    "EntryComponentCatalog QS tile/shortcut/widget discovery and intent-category candidates",
+    "priority list reorder (up/down/remove/clear), extended entry scan enable/disable/lock, component lock checks, JSON rule copy/import/export, batch package audit and operation log"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.YEntryCleaner.YEntryCleanerRuntime",
   "legacyHookClasses": [
     {

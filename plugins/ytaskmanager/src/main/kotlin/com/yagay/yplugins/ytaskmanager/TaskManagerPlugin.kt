@@ -2,8 +2,11 @@ package com.yagay.yplugins.ytaskmanager
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
@@ -19,26 +22,60 @@ import com.yagay.hook.CommonRootCommand
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Hosted process list and interval CPU accounting; all privileged execution uses Common. */
+/** Hosted process list, system/GPU/network telemetry and interval CPU accounting; privileged execution uses Common. */
 class TaskManagerPlugin : YHostedPlugin {
-    private data class Row(val pid: Int, val ppid: Int, val uid: String, val rss: Long, val name: String, val cpu: Float? = null)
+    private data class Row(
+        val pid: Int, val ppid: Int, val uid: String, val rss: Long, val name: String,
+        val cpu: Float? = null, val pkg: String? = null, val label: String? = null, val kind: Int = 2
+    ) {
+        val display: String get() = label?.takeIf { it.isNotBlank() } ?: pkg?.takeIf { it.isNotBlank() } ?: name
+        val kindLabel: String get() = when (kind) { 0 -> "user"; 1 -> "system"; else -> "linux" }
+    }
+
     private lateinit var common: YCommon
     private lateinit var services: YHostedServices
     private lateinit var config: YConfigStore
     private lateinit var worker: YTaskScope
+    private lateinit var application: Context
     private val active = AtomicBoolean()
     private val cpu = ProcessCpuEstimator()
     private lateinit var telemetry: YDeviceTelemetry
+    private val cpuHistory = ArrayList<Float>()
+    private val ramHistory = ArrayList<Float>()
+    private val swapHistory = ArrayList<Float>()
+    private val gpuHistory = ArrayList<Float>()
+    private val networkHistory = ArrayList<Long>()
+
     override fun start(application: Context, common: YCommon, access: YHostedPluginAccess): AutoCloseable {
+        this.application = application
         this.common = common
         services = YHostedServices.forPlugin(common, access)
-        config = services.config("ytaskmanager", mapOf("sort" to "memory", "page" to 0, "auto" to true))
-        telemetry = YDeviceTelemetry(application,services)
+        config = services.config("ytaskmanager", mapOf(
+            "sort" to "memory", "page" to 0, "auto" to true, "pinned" to "",
+            "interval" to 5000, "showUser" to true, "showSystem" to true, "showLinux" to false,
+            "confirmKill" to true, "sortDesc" to true
+        ))
+        telemetry = YDeviceTelemetry(application, services)
         worker = YTaskScope("ytaskmanager", 1, 2)
         active.set(true)
         return AutoCloseable { active.set(false); worker.close() }
     }
+
     private fun rootReady() = services.permissions().root() == "authorized"
+
+    private fun classify(row: Row): Row {
+        val pkg = row.name.substringBefore(':')
+        if (!pkg.contains('.')) return row.copy(kind = 2)
+        return try {
+            val info = application.packageManager.getApplicationInfo(pkg, 0)
+            val system = info.flags and ApplicationInfo.FLAG_SYSTEM != 0
+            val label = application.packageManager.getApplicationLabel(info).toString()
+            row.copy(pkg = pkg, label = label, kind = if (system) 1 else 0)
+        } catch (_: Exception) {
+            row.copy(kind = 2)
+        }
+    }
+
     private fun processes(): List<Row> {
         if (!rootReady()) return emptyList()
         val list = services.runRoot("ps -A -o PID,PPID,UID,RSS,NAME", 6, 512 * 1024, false)
@@ -69,106 +106,264 @@ class TaskManagerPlugin : YHostedPlugin {
             pid to ProcessCpuEstimator.Ticks(start, user + system)
         }.toMap()
         val measured = cpu.sample(ticks, SystemClock.elapsedRealtime(), hz)
-        return rows.map { it.copy(cpu = measured[it.pid]) }
+        return rows.map { classify(it.copy(cpu = measured[it.pid])) }
     }
+
+    private fun sparkline(values: List<Float>, maxValue: Float = 100f): String {
+        if (values.isEmpty()) return "—"
+        val blocks = "▁▂▃▄▅▆▇█"
+        return values.takeLast(48).joinToString("") { raw ->
+            val ratio = (raw.coerceIn(0f, maxValue) / maxValue) * (blocks.length - 1)
+            blocks[ratio.toInt().coerceIn(0, blocks.length - 1)].toString()
+        }
+    }
+
+    private fun remember(history: MutableList<Float>, value: Float) {
+        history.add(value.coerceAtLeast(0f))
+        while (history.size > 48) history.removeAt(0)
+    }
+
+    private fun formatPercent(v: Float?) = v?.let { String.format(Locale.ROOT, "%.1f%%", it) } ?: "—"
+    private fun frequency(v: Long?) = v?.let { "${it / 1000000} MHz" } ?: "—"
+    private fun speed(bytes: Long) = when {
+        bytes >= 1048576 -> String.format(Locale.ROOT, "%.2f MiB/s", bytes / 1048576.0)
+        bytes >= 1024 -> String.format(Locale.ROOT, "%.1f KiB/s", bytes / 1024.0)
+        else -> "$bytes B/s"
+    }
+
     override fun createPage(context: Context): View {
         val zh = context.resources.configuration.locales[0].language == "zh"
         fun tr(en: String, cn: String) = if (zh) cn else en
-        val ui=YHostedViews(context)
-        val page=ui.page()
-        val status=ui.summary("")
-        val refresh=ui.button(tr("Refresh", "刷新"), Runnable {})
-        val mode=ui.choices(listOf(tr("Processes","进程"),tr("System","系统"),"GPU",tr("Network","网络")))
-        mode.setSelection(config.snapshot().values().integer("page",0).coerceIn(0,3))
-        val auto=ui.switchControl(tr("Automatic sampling","自动采样"),config.snapshot().values().flag("auto",true))
-        val filter=ui.search(tr("Filter process name or PID", "筛选进程名称或 PID"))
-        val filterUserOnly = ui.switchControl(tr("User apps only", "仅用户应用"), false)
-        val modes=listOf("memory","cpu","name","pid")
-        val labels=listOf(tr("Memory","内存"),"CPU",tr("Name","名称"),"PID")
-        val sorter=ui.choices(labels)
-        sorter.setSelection(modes.indexOf(config.snapshot().values().snapshot()["sort"] as? String ?: "memory").coerceAtLeast(0))
-        val list=ui.list()
-        val controls=ui.card(page)
-        controls.addView(mode); controls.addView(status); controls.addView(refresh); controls.addView(auto); controls.addView(filter); controls.addView(filterUserOnly); controls.addView(sorter)
-        ui.body(page,list)
+        val ui = YHostedViews(context)
+        val page = ui.page()
+        val status = ui.summary("")
+        val refresh = ui.button(tr("Refresh", "刷新"), Runnable {})
+        val mode = ui.choices(listOf(tr("Processes", "进程"), tr("System", "系统"), "GPU", tr("Network", "网络")))
+        mode.setSelection(config.snapshot().values().integer("page", 0).coerceIn(0, 3))
+        val auto = ui.switchControl(tr("Automatic sampling", "自动采样"), config.snapshot().values().flag("auto", true))
+        val intervalValues = listOf(1000L, 2000L, 5000L, 10000L)
+        val intervalPicker = ui.choices(if (zh) listOf("采样间隔：1 秒", "采样间隔：2 秒", "采样间隔：5 秒", "采样间隔：10 秒")
+            else listOf("Interval: 1s", "Interval: 2s", "Interval: 5s", "Interval: 10s"))
+        intervalPicker.setSelection(intervalValues.indexOf(config.snapshot().values().longValue("interval", 5000L)).coerceAtLeast(0))
+        val filter = ui.search(tr("Filter process name, app or PID", "筛选进程名称、应用或 PID"))
+        val showUser = ui.switchControl(tr("User apps", "用户应用"), config.snapshot().values().flag("showUser", true))
+        val showSystem = ui.switchControl(tr("System apps", "系统应用"), config.snapshot().values().flag("showSystem", true))
+        val showLinux = ui.switchControl(tr("Linux processes", "Linux 进程"), config.snapshot().values().flag("showLinux", false))
+        val confirmKill = ui.switchControl(tr("Confirm before kill", "结束前确认"), config.snapshot().values().flag("confirmKill", true))
+        val modes = listOf("memory", "cpu", "name", "pid")
+        val labels = listOf(tr("Memory", "内存"), "CPU", tr("Name", "名称"), "PID")
+        val sorter = ui.choices(labels)
+        sorter.setSelection(modes.indexOf(config.snapshot().values().text("sort", "memory")).coerceAtLeast(0))
+        val sortDesc = ui.switchControl(tr("Descending order", "降序排列"), config.snapshot().values().flag("sortDesc", true))
+        val list = ui.list()
+        val controls = ui.card(page)
+        controls.addView(mode); controls.addView(status); controls.addView(refresh); controls.addView(auto)
+        controls.addView(intervalPicker); controls.addView(filter)
+        controls.addView(showUser); controls.addView(showSystem); controls.addView(showLinux)
+        controls.addView(sorter); controls.addView(sortDesc); controls.addView(confirmKill)
+        ui.body(page, list)
         var rows = emptyList<Row>()
         var visible = emptyList<Row>()
+        var pollInterval = intervalValues[intervalPicker.selectedItemPosition.coerceIn(0, intervalValues.lastIndex)]
+
+        fun pinnedNames(): Set<String> = config.snapshot().values().text("pinned", "")
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
         fun render() {
-            if (!active.get() || mode.selectedItemPosition!=0) return
+            if (!active.get() || mode.selectedItemPosition != 0) return
             val query = filter.text.toString().trim()
-            val userOnly = filterUserOnly.isChecked
             val filtered = rows.filter { row ->
-                val matchQuery = row.name.contains(query, true) || row.pid.toString().contains(query)
-                if (!matchQuery) return@filter false
-                if (!userOnly) return@filter true
-                val pkg = row.name.substringBefore(':')
-                runCatching { context.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM == 0 }.getOrDefault(false)
+                if (!query.isEmpty() && !(row.name.contains(query, true) || row.display.contains(query, true)
+                        || row.pid.toString().contains(query) || (row.pkg?.contains(query, true) == true))) return@filter false
+                when (row.kind) {
+                    0 -> showUser.isChecked
+                    1 -> showSystem.isChecked
+                    else -> showLinux.isChecked
+                }
             }
-            visible = when (sorter.selectedItemPosition) {
-                1 -> filtered.sortedByDescending { it.cpu ?: -1f }
-                2 -> filtered.sortedBy { it.name.lowercase(Locale.ROOT) }
+            val descending = sortDesc.isChecked
+            val sorted = when (sorter.selectedItemPosition) {
+                1 -> filtered.sortedBy { it.cpu ?: -1f }
+                2 -> filtered.sortedBy { it.display.lowercase(Locale.ROOT) }
                 3 -> filtered.sortedBy { it.pid }
-                else -> filtered.sortedByDescending { it.rss }
+                else -> filtered.sortedBy { it.rss }
             }
+            visible = if (descending) sorted.reversed() else sorted
+            val pinned = pinnedNames()
+            if (pinned.isNotEmpty()) visible = visible.sortedBy { if (it.name in pinned) 0 else 1 }
             ui.setRows(list, visible.map {
-                "${it.name}\nPID ${it.pid} · ${it.rss / 1024} MiB · CPU " +
+                val mark = if (it.name in pinned) "★ " else ""
+                val title = if (it.display != it.name) "${it.display} (${it.name})" else it.name
+                "$mark$title  [${it.kindLabel}]\nPID ${it.pid} · PPID ${it.ppid} · ${it.rss / 1024} MiB · CPU " +
                     (it.cpu?.let { value -> String.format(Locale.ROOT, "%.1f%%", value) } ?: "—")
             })
         }
-        fun formatPercent(v: Float?) = v?.let { String.format(Locale.ROOT,"%.1f%%",it) } ?: "—"
-        fun frequency(v: Long?)=v?.let { "${it/1000000} MHz" } ?: "—"
-        fun sampleDetails(index:Int): Pair<String,List<String>> = when(index){
-            1 -> telemetry.system().let { v ->
-                tr("System metrics","系统指标") to listOf(
-                    "CPU ${formatPercent(v.cpuPercent)} · ${v.cpuCoreCount} ${tr("cores","核心")}",
-                    "${tr("RAM","内存")} ${v.ramUsedBytes/1048576} / ${v.ramTotalBytes/1048576} MiB",
-                    "${tr("Available","可用")} ${v.ramAvailableBytes/1048576} MiB",
-                    "${tr("Cache / buffers","缓存 / 缓冲")} ${v.cachedBytes/1048576} / ${v.buffersBytes/1048576} MiB",
-                    "Swap ${v.swapUsedBytes/1048576} / ${v.swapTotalBytes/1048576} MiB",
-                    "SoC ${v.soc.ifEmpty{"—"}} · ${v.architecture} ${v.abi}",
-                    "${tr("CPU temperature","CPU 温度")} ${v.cpuTemperatureC?.let{"$it °C"}?:"—"}",
-                    "${tr("Governor","调度策略")} ${v.governor.ifEmpty{"—"}}",
-                    "${tr("Uptime","运行时间")} ${v.uptimeMillis/1000} s"
-                )+v.cpuCores.map { c -> "CPU ${c.core} · ${frequency(c.currentKHz?.times(1000))} · ${frequency(c.minKHz?.times(1000))} – ${frequency(c.maxKHz?.times(1000))}" }
-            }
-            2 -> telemetry.gpu().let { v ->
-                "GPU" to listOf(
-                    "${v.vendor?:"—"} · ${v.renderer?:"—"}",
-                    "OpenGL ${v.openGlVersion?:"—"}", "GLSL ${v.glslVersion?:"—"}",
-                    "Vulkan ${if(v.vulkanSupported) v.vulkanApiVersion?:"supported" else "—"}",
-                    "${tr("Load","负载")} ${formatPercent(v.usagePercent)}",
-                    "${tr("Current frequency","当前频率")} ${frequency(v.currentHz)}",
-                    "${tr("Frequency range","频率范围")} ${frequency(v.minHz)} – ${frequency(v.maxHz)}")
-            }
-            else -> telemetry.network(emptySet()).let { v ->
-                v.backend to (listOf("↓ ${v.totalRxBytesPerSecond/1024} KiB/s   ↑ ${v.totalTxBytesPerSecond/1024} KiB/s",
-                if(v.uidCountersAvailable) tr("Cross-UID counters available","应用 UID 计数可用") else tr("Cross-UID counters unavailable; device total or own UID only","应用 UID 计数不可用；仅设备总量或本应用"),
-                if(v.entries.isEmpty()) tr("Waiting for interval sample / no active traffic","等待间隔采样 / 暂无活跃流量") else tr("Active traffic","活跃流量"))+
-                v.entries.map { e -> "${e.label} · UID ${e.uid}\n↓ ${e.rxBytesPerSecond/1024} KiB/s   ↑ ${e.txBytesPerSecond/1024} KiB/s" })
-            }
-        }
-        fun collect() {
-            if (!active.get() || !refresh.isEnabled) return
-            refresh.isEnabled = false
-            val sort = modes[sorter.selectedItemPosition.coerceIn(0, modes.lastIndex)]
-            val selected=mode.selectedItemPosition.coerceIn(0,3)
-            val autoSample=auto.isChecked
-            filter.visibility=if(selected==0) View.VISIBLE else View.GONE
-            filterUserOnly.visibility=if(selected==0) View.VISIBLE else View.GONE
-            sorter.visibility=if(selected==0) View.VISIBLE else View.GONE
+
+        fun patch(values: Map<String, Any>, after: () -> Unit = {}) {
             try {
                 worker.submit {
                     try {
                         val old = config.refresh()
-                        config.patch(old.revision(), mapOf("sort" to sort, "page" to selected,"auto" to autoSample))
-                        if(selected!=0){
-                            val data=sampleDetails(selected)
+                        config.patch(old.revision(), values)
+                        page.post { if (active.get()) after() }
+                    } catch (_: Exception) { }
+                    null
+                }
+            } catch (_: RuntimeException) { }
+        }
+
+        fun togglePin(row: Row) {
+            val current = pinnedNames().toMutableSet()
+            if (!current.add(row.name)) current.remove(row.name)
+            val joined = current.take(64).joinToString(",")
+            patch(mapOf("pinned" to joined)) { render() }
+        }
+
+        fun copyText(label: String, text: String) {
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+                status.text = tr("Copied to clipboard", "已复制到剪贴板")
+            } catch (_: Exception) { }
+        }
+
+        fun launchApp(pkg: String) {
+            try {
+                val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                status.text = tr("Cannot launch app", "无法启动应用")
+            }
+        }
+
+        fun openAppInfo(pkg: String) {
+            try {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                status.text = tr("Cannot open app info", "无法打开应用信息")
+            }
+        }
+
+        fun detailText(row: Row): String {
+            val out = StringBuilder()
+            out.append("PID ${row.pid} · PPID ${row.ppid} · UID ${row.uid} · RSS ${row.rss / 1024} MiB\n")
+            out.append("Name ${row.name} · Kind ${row.kindLabel}")
+            if (row.pkg != null) out.append(" · Package ${row.pkg} (${row.label ?: "—"})")
+            out.append("\nCPU ").append(formatPercent(row.cpu)).append('\n')
+            try {
+                val result = services.runRoot(
+                    "cat /proc/${row.pid}/status 2>/dev/null | head -n 45; echo ---; cat /proc/${row.pid}/cmdline 2>/dev/null | tr '\\0' ' '; echo; echo ---; cat /proc/${row.pid}/oom_score_adj 2>/dev/null; echo ---; cat /proc/${row.pid}/cgroup 2>/dev/null",
+                    6, 32 * 1024, false)
+                if (result.ok()) out.append(result.output()) else out.append("detail unavailable: ${result.status()}")
+            } catch (e: Exception) {
+                out.append("detail failed")
+            }
+            return out.toString().take(4000)
+        }
+
+        fun showProcessDetails(row: Row) {
+            try {
+                worker.submit {
+                    val text = detailText(row)
+                    page.post { if (active.get()) ui.dialog(row.display, text).setPositiveButton(android.R.string.ok, null).show() }
+                    null
+                }
+            } catch (_: RuntimeException) { }
+        }
+
+        fun sampleDetails(index: Int): Pair<String, List<String>> = when (index) {
+            1 -> telemetry.system().let { v ->
+                val cpuPct = v.cpuPercent
+                val ramRatio = if (v.ramTotalBytes > 0) (v.ramUsedBytes.toFloat() / v.ramTotalBytes) * 100f else 0f
+                val swapRatio = if (v.swapTotalBytes > 0) (v.swapUsedBytes.toFloat() / v.swapTotalBytes) * 100f else 0f
+                if (cpuPct != null) remember(cpuHistory, cpuPct)
+                remember(ramHistory, ramRatio)
+                remember(swapHistory, swapRatio)
+                val lines = ArrayList<String>()
+                lines.add("CPU ${formatPercent(cpuPct)} · ${v.cpuCoreCount} ${tr("cores", "核心")} · ${tr("Load", "负载")} ${String.format(Locale.ROOT, "%.2f", v.load1)}")
+                lines.add("CPU ${tr("history", "历史")}: ${sparkline(cpuHistory)}")
+                lines.add("${tr("RAM", "内存")} ${v.ramUsedBytes / 1048576} / ${v.ramTotalBytes / 1048576} MiB (${String.format(Locale.ROOT, "%.1f%%", ramRatio)})")
+                lines.add("RAM ${tr("history", "历史")}: ${sparkline(ramHistory)}")
+                lines.add("${tr("Available", "可用")} ${v.ramAvailableBytes / 1048576} MiB")
+                lines.add("${tr("Cache / buffers", "缓存 / 缓冲")} ${v.cachedBytes / 1048576} / ${v.buffersBytes / 1048576} MiB")
+                lines.add("Swap ${v.swapUsedBytes / 1048576} / ${v.swapTotalBytes / 1048576} MiB (${String.format(Locale.ROOT, "%.1f%%", swapRatio)})")
+                lines.add("Swap ${tr("history", "历史")}: ${sparkline(swapHistory)}")
+                lines.add("SoC ${v.soc.ifEmpty { "—" }} · ${v.architecture} ${v.abi}")
+                lines.add("${tr("CPU temperature", "CPU 温度")} ${v.cpuTemperatureC?.let { "$it °C" } ?: "—"}")
+                lines.add("${tr("Governor", "调度策略")} ${v.governor.ifEmpty { "—" }}")
+                lines.add("${tr("Uptime", "运行时间")} ${v.uptimeMillis / 1000} s")
+                lines.addAll(v.cpuCores.map { c ->
+                    "CPU ${c.core} · ${frequency(c.currentKHz?.times(1000))} · ${frequency(c.minKHz?.times(1000))} – ${frequency(c.maxKHz?.times(1000))}"
+                })
+                tr("System metrics", "系统指标") to lines
+            }
+            2 -> telemetry.gpu().let { v ->
+                v.usagePercent?.let { remember(gpuHistory, it) }
+                tr("GPU", "GPU") to (listOf(
+                    "${v.vendor ?: "—"} · ${v.renderer ?: "—"}",
+                    "OpenGL ${v.openGlVersion ?: "—"}", "GLSL ${v.glslVersion ?: "—"}",
+                    "Vulkan ${if (v.vulkanSupported) v.vulkanApiVersion ?: "supported" else "—"}",
+                    "${tr("Load", "负载")} ${formatPercent(v.usagePercent)}",
+                    "${tr("Load history", "负载历史")} ${sparkline(gpuHistory)}",
+                    "${tr("Current frequency", "当前频率")} ${frequency(v.currentHz)}",
+                    "${tr("Frequency range", "频率范围")} ${frequency(v.minHz)} – ${frequency(v.maxHz)}"
+                ))
+            }
+            else -> telemetry.network(emptySet()).let { v ->
+                val total = v.totalRxBytesPerSecond + v.totalTxBytesPerSecond
+                networkHistory.add(total)
+                while (networkHistory.size > 48) networkHistory.removeAt(0)
+                val entries = v.entries.sortedByDescending { it.rxBytesPerSecond + it.txBytesPerSecond }.take(60)
+                val lines = ArrayList<String>()
+                lines.add("↓ ${speed(v.totalRxBytesPerSecond)}   ↑ ${speed(v.totalTxBytesPerSecond)}")
+                lines.add("${tr("Total history", "总量历史")}: ${sparkline(networkHistory.map { it.toFloat() }, maxOf(1f, networkHistory.maxOrNull()?.toFloat() ?: 1f))}")
+                lines.add(if (v.uidCountersAvailable) tr("Cross-UID counters available", "应用 UID 计数可用") else tr("Cross-UID counters unavailable; device total or own UID only", "应用 UID 计数不可用；仅设备总量或本应用"))
+                if (entries.isEmpty()) lines.add(tr("Waiting for interval sample / no active traffic", "等待间隔采样 / 暂无活跃流量"))
+                else {
+                    lines.add(tr("Active traffic", "活跃流量") + " (${entries.size})")
+                    entries.forEach { e ->
+                        lines.add("${e.label} · UID ${e.uid}\n↓ ${speed(e.rxBytesPerSecond)}   ↑ ${speed(e.txBytesPerSecond)}")
+                    }
+                }
+                v.backend to lines
+            }
+        }
+
+        fun collect() {
+            if (!active.get() || !refresh.isEnabled) return
+            refresh.isEnabled = false
+            val sort = modes[sorter.selectedItemPosition.coerceIn(0, modes.lastIndex)]
+            val selected = mode.selectedItemPosition.coerceIn(0, 3)
+            val autoSample = auto.isChecked
+            pollInterval = intervalValues[intervalPicker.selectedItemPosition.coerceIn(0, intervalValues.lastIndex)]
+            filter.visibility = if (selected == 0) View.VISIBLE else View.GONE
+            showUser.visibility = if (selected == 0) View.VISIBLE else View.GONE
+            showSystem.visibility = if (selected == 0) View.VISIBLE else View.GONE
+            showLinux.visibility = if (selected == 0) View.VISIBLE else View.GONE
+            sorter.visibility = if (selected == 0) View.VISIBLE else View.GONE
+            sortDesc.visibility = if (selected == 0) View.VISIBLE else View.GONE
+            confirmKill.visibility = if (selected == 0) View.VISIBLE else View.GONE
+            try {
+                worker.submit {
+                    try {
+                        val old = config.refresh()
+                        config.patch(old.revision(), mapOf(
+                            "sort" to sort, "page" to selected, "auto" to autoSample,
+                            "interval" to pollInterval, "showUser" to showUser.isChecked,
+                            "showSystem" to showSystem.isChecked, "showLinux" to showLinux.isChecked,
+                            "confirmKill" to confirmKill.isChecked, "sortDesc" to sortDesc.isChecked
+                        ))
+                        if (selected != 0) {
+                            val data = sampleDetails(selected)
                             page.post {
-                                if(active.get()){
-                                    refresh.isEnabled=true
-                                    if(mode.selectedItemPosition==selected){
-                                        status.text=data.first
-                                        ui.setRows(list,data.second)
+                                if (active.get()) {
+                                    refresh.isEnabled = true
+                                    if (mode.selectedItemPosition == selected) {
+                                        status.text = data.first
+                                        ui.setRows(list, data.second)
                                     } else collect()
                                 }
                             }
@@ -181,10 +376,12 @@ class TaskManagerPlugin : YHostedPlugin {
                         val result = processes()
                         page.post {
                             if (active.get()) {
-                                refresh.isEnabled=true
-                                if(mode.selectedItemPosition!=selected){collect();return@post}
+                                refresh.isEnabled = true
+                                if (mode.selectedItemPosition != selected) { collect(); return@post }
                                 rows = result
-                                status.text = memory + "\n" + if (authorized) "${result.size} ${tr("processes", "个进程")}" else tr("Authorize Root in YPlugs first", "请先在 YPlugs 授权 Root")
+                                status.text = memory + "\n" + if (authorized)
+                                    "${result.size} ${tr("processes", "个进程")} · ${result.count { it.kind == 0 }} ${tr("user", "用户")} · ${result.count { it.kind == 1 }} ${tr("system", "系统")} · ${result.count { it.kind == 2 }} Linux"
+                                else tr("Authorize Root in YPlugs first", "请先在 YPlugs 授权 Root")
                                 render()
                                 refresh.isEnabled = true
                             }
@@ -198,52 +395,105 @@ class TaskManagerPlugin : YHostedPlugin {
                 }
             } catch (_: RuntimeException) { refresh.isEnabled = true }
         }
+
+        fun doKill(row: Row) {
+            if (!active.get() || !rootReady()) return
+            runCatching {
+                worker.submit {
+                    val result = services.runRoot("kill -9 ${row.pid}", 6, 4096, false)
+                    common.log(4, "ytaskmanager.kill_" + result.status().name.lowercase(Locale.ROOT), null)
+                    page.post {
+                        if (active.get()) {
+                            status.text = if (result.ok()) tr("Killed PID ${row.pid}", "已结束 PID ${row.pid}")
+                            else tr("Kill failed: ${result.status()}", "结束失败: ${result.status()}")
+                            collect()
+                        }
+                    }
+                    null
+                }
+            }
+        }
+
+        fun confirmKillRow(row: Row) {
+            if (!rootReady()) { status.text = tr("Authorize Root in YPlugs first", "请先在 YPlugs 授权 Root"); return }
+            if (!confirmKill.isChecked) { doKill(row); return }
+            ui.dialog(row.display, tr("Send SIGKILL to PID ${row.pid}?", "向 PID ${row.pid} 发送 SIGKILL？"))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ -> doKill(row) }
+                .show()
+        }
+
+        fun confirmForceStop(row: Row, pkg: String) {
+            ui.dialog(row.display, tr("Force stop this app for the current Android user?", "确认强制停止当前 Android 用户的此应用？"))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (active.get() && rootReady()) runCatching {
+                        worker.submit {
+                            val result = services.stopPackage(pkg, setOf(pkg), true)
+                            common.log(4, "ytaskmanager.force_stop_" + result.status().name, null)
+                            page.post { if (active.get()) { status.text = result.status().name; collect() } }
+                            null
+                        }
+                    }
+                }.show()
+        }
+
         refresh.setOnClickListener { collect() }
         filter.doAfterTextChanged { render() }
-        filterUserOnly.setOnCheckedChangeListener { _, _ -> render() }
+        showUser.setOnCheckedChangeListener { _, _ -> render() }
+        showSystem.setOnCheckedChangeListener { _, _ -> render() }
+        showLinux.setOnCheckedChangeListener { _, _ -> render() }
+        sortDesc.setOnCheckedChangeListener { _, _ -> render() }
         sorter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) { render() }
         }
-        mode.onItemSelectedListener=object: android.widget.AdapterView.OnItemSelectedListener {
+        mode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?,view: View?,pos:Int,id:Long){collect()}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) { collect() }
         }
-        auto.setOnCheckedChangeListener { _,_ -> collect() }
+        auto.setOnCheckedChangeListener { _, _ -> collect() }
+        intervalPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                pollInterval = intervalValues[pos.coerceIn(0, intervalValues.lastIndex)]
+                patch(mapOf("interval" to pollInterval))
+            }
+        }
         list.setOnItemClickListener { _, _, position, _ ->
-            if(mode.selectedItemPosition!=0)return@setOnItemClickListener
+            if (mode.selectedItemPosition != 0) return@setOnItemClickListener
             val row = visible.getOrNull(position) ?: return@setOnItemClickListener
-            val pkg = row.name.substringBefore(':')
-            val eligible = rootReady() && pkg != context.packageName && CommonRootCommand.validPackage(pkg) &&
-                runCatching { context.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM == 0 }.getOrDefault(false)
-            val dialog = ui.dialog(row.name,"PID ${row.pid}\nPPID ${row.ppid}\nUID ${row.uid}\nRSS ${row.rss} KiB")
+            val pkg = row.pkg
+            val eligible = rootReady() && pkg != null && pkg != context.packageName && CommonRootCommand.validPackage(pkg) && row.kind == 0
+            val actions = ArrayList<Pair<String, () -> Unit>>()
+            actions.add(tr("Process details", "进程详情") to { showProcessDetails(row) })
+            actions.add(tr("Copy details", "复制详情") to {
+                try { worker.submit { val text = detailText(row); page.post { copyText(row.display, text) }; null } }
+                catch (_: RuntimeException) { }
+            })
+            actions.add(tr("Kill -9 (PID)", "结束进程 (kill -9)") to { confirmKillRow(row) })
+            if (row.ppid > 1) actions.add(tr("Show parent process", "查看父进程") to { filter.setText(row.ppid.toString()); render() })
+            actions.add((if (row.name in pinnedNames()) tr("Unpin", "取消置顶") else tr("Pin to top", "置顶")) to { togglePin(row) })
+            if (pkg != null) {
+                if (row.kind == 0) actions.add(tr("Launch app", "启动应用") to { launchApp(pkg) })
+                actions.add(tr("App info", "应用信息") to { openAppInfo(pkg) })
+            }
+            if (eligible && pkg != null) actions.add(tr("Force stop app", "强制停止应用") to { confirmForceStop(row, pkg) })
+            ui.dialog(row.display, "PID ${row.pid} · PPID ${row.ppid} · UID ${row.uid} · RSS ${row.rss / 1024} MiB · ${row.kindLabel}")
                 .setNegativeButton(android.R.string.cancel, null)
-            if (eligible) dialog.setPositiveButton(tr("Force stop app", "强制停止应用")) { _, _ ->
-                ui.dialog(row.name,tr("Force stop this app for the current Android user?", "确认强制停止当前 Android 用户的此应用？"))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        if (active.get() && rootReady()) runCatching {
-                            worker.submit {
-                                val result = services.stopPackage(pkg, setOf(pkg), true)
-                                common.log(4, "ytaskmanager.force_stop_" + result.status().name, null)
-                                page.post { if (active.get()) { status.text = result.status().name; collect() } }
-                                null
-                            }
-                        }
-                    }.show()
-            }
-            dialog.show()
+                .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
+                .show()
         }
-        val poll=object: Runnable{
-            override fun run(){
-                if(!active.get()||!page.isAttachedToWindow)return
-                if(auto.isChecked)collect()
-                page.postDelayed(this,5000)
+        val poll = object : Runnable {
+            override fun run() {
+                if (!active.get() || !page.isAttachedToWindow) return
+                if (auto.isChecked) collect()
+                page.postDelayed(this, pollInterval)
             }
         }
-        page.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener{
-            override fun onViewAttachedToWindow(v:View){page.removeCallbacks(poll);page.post(poll)}
-            override fun onViewDetachedFromWindow(v:View){page.removeCallbacks(poll)}
+        page.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { page.removeCallbacks(poll); page.post(poll) }
+            override fun onViewDetachedFromWindow(v: View) { page.removeCallbacks(poll) }
         })
         page.post { collect() }
         return page

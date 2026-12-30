@@ -11,6 +11,11 @@
       "id": "target_process",
       "purpose": "Connect the configured NFC process integration",
       "required": false
+    },
+    {
+      "id": "root",
+      "purpose": "Delegate NFC controller status and explicit toggle to YPlugs host",
+      "required": false
     }
   ]
 }

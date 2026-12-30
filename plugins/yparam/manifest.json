@@ -11,6 +11,11 @@
       "id": "target_process",
       "purpose": "Apply profiles to selected applications",
       "required": false
+    },
+    {
+      "id": "root",
+      "purpose": "Delegate legacy YSuite configuration probe to YPlugs host",
+      "required": false
     }
   ]
 }

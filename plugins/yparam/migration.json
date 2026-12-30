@@ -2,7 +2,17 @@
   "id": "yparam",
   "name": "YParam",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "PARTIAL_HOSTED",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "DisplayMetrics/Configuration/Locale/TimeZone/Location/Activity/Window/UA framework hooks",
+    "fixed and random location",
+    "configuration presets and diagnostic readout",
+    "YPlugs host legacy YSuite config probe",
+    "per-app profile migration from legacy YSuite configs via bounded host Root read",
+    "preset dropdown plus custom choice fields, enum dropdowns, current system value display, per-field restore default and reset all",
+    "config JSON copy, UK/Beijing/London/Tokyo presets, import validation, installed-app picker, diagnostics and legacy profile migration"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.yparam.YParamSuiteRuntime",
   "legacyHookClasses": [
     {

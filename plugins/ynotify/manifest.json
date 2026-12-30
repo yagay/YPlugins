@@ -11,6 +11,16 @@
       "id": "notification_listener",
       "purpose": "Capture notifications according to plugin settings",
       "required": false
+    },
+    {
+      "id": "documents",
+      "purpose": "Export user-requested notification history JSON to a selected folder",
+      "required": false
+    },
+    {
+      "id": "target_process",
+      "purpose": "Observe UI surface events in configured target processes",
+      "required": false
     }
   ]
 }

@@ -2,7 +2,19 @@
   "id": "ydownload",
   "name": "YDownload",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "PARTIAL_HOSTED",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "multi-threaded segmented download engine with resume, retry and bandwidth limiting",
+    "SQLite repository",
+    "encrypted cookies and credentials",
+    "metadata probing",
+    "system DownloadManager bridge",
+    "DownloadManager.enqueue policy target hook",
+    "target-process per-app throttle rules",
+    "task statistics, storage free space, batch pause/resume/clear completed and task list JSON export with clipboard copy",
+    "complete settings exposure (default backend/threads/User-Agent) and enriched task detail"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.ydownload.YDownloadSuiteRuntime",
   "legacyHookClasses": [
     {

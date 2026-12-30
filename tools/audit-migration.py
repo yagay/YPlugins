@@ -11,6 +11,11 @@ status = json.loads(Path('migration/status.json').read_text(encoding='utf-8'))
 dirs = {p.name for p in Path('plugins').iterdir() if p.is_dir()}
 if dirs != set(status):
     raise SystemExit('Missing or unexpected plugin status entries')
+for legacy in (list(Path('plugins').glob('*/feature'))
+               + list(Path('plugins').glob('*/rebuilt'))
+               + list(Path('plugins').glob('*/ppocr-sdk'))):
+    if legacy.is_dir() and not (legacy/'NOT_BUILT').is_file():
+        raise SystemExit('Legacy reference tree missing NOT_BUILT marker: '+str(legacy))
 report = []
 for name, item in sorted(status.items()):
     base = Path('plugins') / name
@@ -33,6 +38,32 @@ for name, item in sorted(status.items()):
         raise SystemExit('Migration state contradicts buildable sources: '+name)
     if item['state'] == 'complete' and item['remaining']:
         raise SystemExit('Complete plugin still lists missing features: '+name)
+    descriptor_migration = base / 'migration.json'
+    if descriptor_migration.is_file():
+        migration = json.loads(descriptor_migration.read_text(encoding='utf-8'))
+        declared = migration.get('migrationState', '')
+        derived = ('reference' if declared == 'SOURCE_IMPORTED_NOT_RUNNABLE'
+                   else 'complete' if declared in {'COMPLETE_HOSTED', 'COMPLETE'}
+                   else 'partial' if declared.startswith('PARTIAL_') else '')
+        if not derived:
+            raise SystemExit('Unknown migrationState in migration.json: '+name)
+        if item['state'] != derived:
+            raise SystemExit('status.json contradicts migration.json: '+name)
+        expected_pending = ', '.join(migration.get('pending', []))
+        if (item['remaining'] or '').strip() != expected_pending:
+            raise SystemExit('status.json remaining does not match migration.json pending: '+name)
+        if active:
+            pending = migration.get('pending', [])
+            if declared == 'SOURCE_IMPORTED_NOT_RUNNABLE':
+                raise SystemExit('Buildable plugin still declared not runnable: '+name)
+            if not pending and derived != 'complete':
+                raise SystemExit('Partial plugin lists no pending features: '+name)
+            targets = [p for p in (base/'src/main').rglob('*Target.*')
+                       if 'src/main' in p.as_posix() and p.name != 'HookTarget.java']
+            for target in targets:
+                data = target.read_text(encoding='utf-8')
+                if 'context.hook(' not in data and 'ctx.hook(' not in data:
+                    raise SystemExit('Target plugin is an empty placeholder: '+str(target))
     active_ui=[]
     for source in sources:
         data=source.read_text(encoding='utf-8')

@@ -1,0 +1,2 @@
+Reference-only legacy YSuite source tree. tools/build-plugin.sh compiles only
+plugins/<id>/src/main, never this directory. Do not package or ship these classes.

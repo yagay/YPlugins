@@ -38,9 +38,13 @@ for line in (base/'classpath.tsv').read_text().splitlines():
             shared.update(n for n in archive.namelist() if n.endswith('.class'))
 require(expected <= modules, 'SDK JARs missing: '+str(expected-modules))
 require(seen == {p.name for p in base.glob('*.jar')}, 'Unlisted SDK jars')
-if len(sys.argv) > 2:
-    with zipfile.ZipFile(sys.argv[2]) as payload:
+args = [a for a in sys.argv[2:] if a != '--lines']
+if args:
+    with zipfile.ZipFile(args[0]) as payload:
         for name in payload.namelist():
             if name.endswith('.class'):
                 require(name not in shared and not name.startswith(('com/yagay/common/','com/yagay/hook/','androidx/','kotlin/','kotlinx/','io/github/libxposed/','de/robv/android/xposed/')), 'Shared class packaged: '+name)
-print(':'.join(jars))
+if '--lines' in sys.argv[2:]:
+    sys.stdout.buffer.write(('\n'.join(jars)+'\n').encode('utf-8'))
+else:
+    print(':'.join(jars))

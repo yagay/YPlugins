@@ -1,0 +1,2 @@
+Reference-only legacy OCR SDK assets. Not included in hosted plugin payloads;
+OCR engine integration belongs in the YPlugs host capability bridge.

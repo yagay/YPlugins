@@ -8,3 +8,7 @@ build/
 *.keystore
 *.p12
 migration-report.json
+dist_zip/
+dist_signed/
+build/signer/
+*.trace

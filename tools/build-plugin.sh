@@ -6,10 +6,13 @@ id="${1:?plugin id required}"
 : "${ANDROID_JAR:?path to API 37 android.jar}"
 : "${D8:?path to Android build-tools d8}"
 : "${YCOMMON_HOSTED_CLASSPATH:?complete Common hosted SDK inventory}"
-classpath=$(python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH")
-IFS=: read -r -a jars <<< "$classpath"
+classpath=$(python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH" --lines)
+mapfile -t jars <<< "$classpath"
 d8cp=()
-for jar in "${jars[@]}"; do d8cp+=(--classpath "$jar"); done
+for jar in "${jars[@]}"; do jar="${jar%$'\r'}"; d8cp+=(--classpath "$jar"); done
+javac_sep=:
+gradle_path() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) cygpath -m "$1" ;; *) printf '%s\n' "$1" ;; esac; }
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) javac_sep=';' ;; esac
 dir="plugins/$id"
 test -d "$dir/src/main/java" || test -d "$dir/src/main/kotlin"
 test -f "$dir/manifest.json"
@@ -71,18 +74,33 @@ fi
 if [[ -d "$dir/src/main/kotlin" ]]; then
     : "${GRADLE:=gradle}"
     "$GRADLE" -p tools/payload-compiler --no-daemon :assembleRelease \
-        -PpayloadDir="$(realpath "$dir")" -PhostedClasspath="$(realpath "$YCOMMON_HOSTED_CLASSPATH")" -PgeneratedR="$(realpath "$out/generated-r")"
+        -PpayloadDir="$(gradle_path "$(realpath "$dir")")" -PhostedClasspath="$(gradle_path "$(realpath "$YCOMMON_HOSTED_CLASSPATH")")" -PgeneratedR="$(gradle_path "$(realpath "$out/generated-r")")"
     aar=tools/payload-compiler/build/outputs/aar/hosted-payload-release.aar
     test -f "$aar"
     unzip -p "$aar" classes.jar > "$out/plugin.jar"
 else
     find "$dir/src/main/java" "$out/generated-r" -type f -name '*.java' | sort > "$out/sources"
     test -s "$out/sources"
-    javac --release 17 -classpath "$ANDROID_JAR:$classpath" -d "$out/classes" @"$out/sources"
+    javac --release 17 -classpath "$ANDROID_JAR$javac_sep$(IFS="$javac_sep"; echo "${jars[*]}")" -d "$out/classes" @"$out/sources"
     jar cf "$out/plugin.jar" -C "$out/classes" .
 fi
 python3 tools/check-hosted-sdk.py "$YCOMMON_HOSTED_CLASSPATH" "$out/plugin.jar" >/dev/null
-"$D8" --min-api 31 --lib "$ANDROID_JAR" "${d8cp[@]}" --output "$out/dex" "$out/plugin.jar"
+if [[ -d "$dir/src/test" ]]; then
+    : "${GRADLE:=gradle}"
+    "$GRADLE" -p tools/payload-compiler --no-daemon :testDebugUnitTest \
+        -PpayloadDir="$(gradle_path "$(realpath "$dir")")" -PhostedClasspath="$(gradle_path "$(realpath "$YCOMMON_HOSTED_CLASSPATH")")" -PgeneratedR="$(gradle_path "$(realpath "$out/generated-r")")"
+fi
+# Windows d8.bat goes through cmd.exe and hits the ~8K command-line limit with
+# the full SDK classpath; invoke D8's jar directly through java instead.
+if [[ "$D8" == *.bat || "$D8" == *.cmd ]]; then
+    d8_jar="$(dirname "$D8")/lib/d8.jar"
+    test -f "$d8_jar"
+    java_exe="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+    "$java_exe" -cp "$d8_jar" com.android.tools.r8.D8 \
+        --min-api 31 --lib "$ANDROID_JAR" "${d8cp[@]}" --output "$out/dex" "$out/plugin.jar"
+else
+    "$D8" --min-api 31 --lib "$ANDROID_JAR" "${d8cp[@]}" --output "$out/dex" "$out/plugin.jar"
+fi
 test -f "$out/dex/classes.dex"
 test "$(find "$out/dex" -name '*.dex' | wc -l)" -eq 1
 python3 - "$dir/manifest.json" "$out/manifest.json" <<'PYMANIFEST'

@@ -2,7 +2,18 @@
   "id": "ynfc",
   "name": "YNFC",
   "sourceCommit": "3fe59c48f8fbab4956165e58008a0bc5cfeb84b2",
-  "migrationState": "SOURCE_IMPORTED_NOT_RUNNABLE",
+  "migrationState": "COMPLETE_HOSTED",
+  "implemented": [
+    "hosted native configuration page",
+    "HCE-only discovery policy",
+    "com.android.nfc computeDiscoveryParameters and discovery-driver polling-mask hooks with strict field validation",
+    "YPlugs host NFC controller status and explicit toggle",
+    "vendor NCI / setNciConfig short-code observation hooks",
+    "native UID emulation and vendor RF frame injection intentionally excluded: hosted target DEX cannot load unverified device-specific NCI HAL libraries (legacy YSuite also reports NATIVE_HAL_ABI_UNVERIFIED)",
+    "NFC card repository (up to 64 cards) with edit/delete/quick switch/copy UID/NFC-A JSON preview",
+    "UID/SAK/ATQA validation and presets, hardware status refresh, operation log and host controller integration"
+  ],
+  "pending": [],
   "legacyRuntimeClass": "com.yagay.YNFC.YNFCSuiteRuntime",
   "legacyHookClasses": [
     {
