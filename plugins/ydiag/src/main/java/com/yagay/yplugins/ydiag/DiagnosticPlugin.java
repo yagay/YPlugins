@@ -7,6 +7,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Switch;
 import com.yagay.common.YHostedViews;
+import com.yagay.common.hosted.YHostedEvidenceItem;
+import com.yagay.common.hosted.YHostedEvidenceView;
+import com.yagay.common.hosted.YHostedJsonTreeView;
+import com.yagay.common.hosted.YHostedLogEntry;
+import com.yagay.common.hosted.YHostedLogLevel;
+import com.yagay.common.hosted.YHostedLogcatView;
+import com.yagay.common.hosted.YHostedTone;
 import com.yagay.common.sdk.YCommon;
 import com.yagay.common.sdk.config.YConfigStore;
 import com.yagay.common.sdk.diagnostic.YAppProcessDiagnostics;
@@ -181,17 +188,26 @@ public final class DiagnosticPlugin implements YHostedPlugin {
             if(!active.get())return;
             try{
                 tasks.submit(()->{
-                    var pm=application.getPackageManager();
-                    var apps=pm.getInstalledApplications(0);
                     var labels=new ArrayList<String>();
                     var pkgs=new ArrayList<String>();
-                    for(var info:apps){
-                        if(pkgs.size()>=200)break;
-                        String pkg=info.packageName;
-                        if(pkg==null||pkg.equals(application.getPackageName()))continue;
-                        CharSequence label=info.loadLabel(pm);
-                        labels.add((label==null?pkg:label.toString())+" · "+pkg);
-                        pkgs.add(pkg);
+                    try{
+                        for(var info:services.device().apps(false)){
+                            if(pkgs.size()>=200)break;
+                            String pkg=info.packageName();
+                            if(pkg==null||pkg.equals(application.getPackageName()))continue;
+                            labels.add(info.label()+" · "+pkg);
+                            pkgs.add(pkg);
+                        }
+                    }catch(SecurityException denied){
+                        var pm=application.getPackageManager();
+                        for(var info:pm.getInstalledApplications(0)){
+                            if(pkgs.size()>=200)break;
+                            String pkg=info.packageName;
+                            if(pkg==null||pkg.equals(application.getPackageName()))continue;
+                            CharSequence label=info.loadLabel(pm);
+                            labels.add((label==null?pkg:label.toString())+" · "+pkg);
+                            pkgs.add(pkg);
+                        }
                     }
                     final String[] items=labels.toArray(new String[0]);
                     final String[] values2=pkgs.toArray(new String[0]);
@@ -229,7 +245,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                 try{
                     var current=settings.refresh();
                     if(settings.patch(current.revision(),changes)==YConfigStore.Result.STALE)throw new IllegalStateException("settings busy");
-                    services.events().publish("ydiag",YHostedTargetContext.REFRESH_TOPIC,"changed");
+                    if(services.capabilityGranted("host_events"))services.events().publish("ydiag",YHostedTargetContext.REFRESH_TOPIC,"changed");
                     saved.post(()->saved.setText(zh?"设置已保存；作用域和运行状态请在管理器检查":"Saved; check scope and runtime status in the manager"));
                 }catch(Exception e){saved.post(()->saved.setText(zh?"保存失败":"Save failed"));}
                 return null;
@@ -299,6 +315,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         var issueStatus=ui.summary("");
         var evidenceStatus=ui.summary("");
         var issueList=ui.list();
+        var logcatView=ui.logcatView(1000);
+        var evidenceView=ui.evidenceView();
         var collectBtn=ui.button(zh?"采集并分析日志":"Collect & analyze logs",()->{});
         var markBtn=ui.button(zh?"标记问题时间":"Mark problem time",()->{});
         var zipExport=ui.button(zh?"导出诊断包 (ZIP)":"Export diagnostic package (ZIP)",()->{});
@@ -308,6 +326,9 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         analysisCard.addView(evidenceStatus);
         analysisCard.addView(ui.label(zh?"问题列表（点击查看详情）":"Issues (tap for details)"));
         analysisCard.addView(issueList);
+        analysisCard.addView(ui.label(zh?"日志与 Root 证据视图":"Logcat & root evidence"));
+        analysisCard.addView(logcatView);
+        analysisCard.addView(evidenceView);
         issueList.setOnItemClickListener((parent,v,pos,id)->{
             final List<IssueDetector.Issue> copy;
             synchronized(DiagnosticPlugin.this){copy=new ArrayList<>(issues);}
@@ -346,8 +367,11 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                         var found=new ArrayList<IssueDetector.Issue>();
                         var tl=new ArrayList<String>();
                         var raw=new ArrayList<String>();
+                        var logEntries=new ArrayList<YHostedLogEntry>();
                         for(String line:lines){
                             var parsed=LogcatCollector.parse(line);
+                            if(logEntries.size()<1000)logEntries.add(new YHostedLogEntry(logTime(parsed.timestamp()),logLevel(parsed.level()),parsed.tag(),
+                                parsed.message().length()>600?parsed.message().substring(0,600):parsed.message()));
                             var issue=IssueDetector.detect(parsed.raw(),parsed.timestamp());
                             boolean relevant=LogcatCollector.relevant(parsed,targetList,processes);
                             if(issue==null&&!relevant)continue;
@@ -408,11 +432,19 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                             }
                         }
                         final String evidenceText=evText.toString();
+                        var evidenceItems=new ArrayList<YHostedEvidenceItem>();
+                        for(var entry:collectedEvidence.entrySet()){
+                            String detail=entry.getValue();
+                            if(detail.length()>500)detail=detail.substring(0,500)+"…";
+                            evidenceItems.add(new YHostedEvidenceItem(entry.getKey(),detail,zh?"Root 证据":"Root evidence",YHostedTone.NEUTRAL));
+                        }
                         column.post(()->{
                             if(!active.get())return;
                             collectBtn.setEnabled(true);zipExport.setEnabled(true);
                             analysisStatus.setText(text);issueStatus.setText(top.toString().trim());
                             evidenceStatus.setText(evidenceText);
+                            logcatView.setEntries(logEntries);
+                            evidenceView.setItems(evidenceItems);
                             ui.setRows(issueList,rows);
                         });
                     }catch(Exception error){
@@ -536,6 +568,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         });
         var hostCard=ui.card(hostPage);
         hostCard.addView(ui.label(zh?"YPlugs 宿主能力":"YPlugs host capabilities"));
+        var hostJson=ui.jsonTree();
+        hostCard.addView(hostJson);
         var hostStatus=ui.summary(zh?"Perfetto 与持久化会话由 YPlugs 宿主代为执行":"Perfetto capture and persistent sessions run in the YPlugs host");
         hostCard.addView(hostStatus);
         hostCard.addView(ui.button(zh?"宿主 Perfetto 采集（10 秒）":"Host Perfetto capture (10s)",()->{
@@ -549,7 +583,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                                 +" · "+response.optLong("traceBytes")+" B · "+response.optString("tracePath")
                             :(zh?"宿主采集失败：":"Host capture failed: ")+response.optString("status")+" "+response.optString("reason");
                     final String summary=text;
-                    column.post(()->{if(active.get())hostStatus.setText(summary);});
+                    column.post(()->{if(active.get()){hostStatus.setText(summary);hostJson.setJsonObject(response);}});
                     return null;
                 });
             }catch(RuntimeException busy){hostStatus.setText(zh?"任务繁忙":"Busy");}
@@ -573,7 +607,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                             ?(zh?"已保存到宿主会话：":"Saved to host session: ")+response.optString("name")
                             :(zh?"保存失败：":"Save failed: ")+response.optString("status");
                     final String summary=text;
-                    column.post(()->{if(active.get())hostStatus.setText(summary);});
+                    column.post(()->{if(active.get()){hostStatus.setText(summary);hostJson.setJsonObject(response);}});
                     return null;
                 });
             }catch(RuntimeException busy){hostStatus.setText(zh?"任务繁忙":"Busy");}
@@ -629,10 +663,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                                             if(!active.get())return;
                                             ui.dialog(picked,header+"\n\n"+reportText)
                                                 .setPositiveButton(zh?"复制全文":"Copy",(dd,ww)->{
-                                                    var clipboard=(android.content.ClipboardManager)
-                                                        application.getSystemService(Context.CLIPBOARD_SERVICE);
-                                                    if(clipboard!=null)clipboard.setPrimaryClip(
-                                                        android.content.ClipData.newPlainText("YDiag session",reportText));
+                                                    try{services.device().writeClipboard("YDiag session",reportText);}catch(SecurityException denied){}
                                                     hostStatus.setText(zh?"已复制会话内容":"Session copied");
                                                 })
                                                 .setNegativeButton(android.R.string.cancel,null).show();
@@ -657,7 +688,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                     try {
                         StringBuilder report=new StringBuilder(common.diagnostics().toString()).append('\n');
                         report.append("Host permission state: ").append(services.permissions()).append('\n');
-                        report.append("Host event count: ").append(services.events().since(0).events().size()).append('\n');
+                        if(services.capabilityGranted("host_events"))report.append("Host event count: ").append(services.events().since(0).events().size()).append('\n');
                         var snapshot=settings.refresh();
                         if(settings.patch(snapshot.revision(),Map.of("previousProcesses",includePrevious))==YConfigStore.Result.STALE)
                             throw new IllegalStateException("settings busy");
@@ -687,5 +718,19 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         return ui.paged(
             List.of(zh?"目标与选项":"Targets & options",zh?"日志分析":"Log analysis",zh?"诊断报告":"Reports",zh?"宿主能力":"Host capabilities"),
             List.of(ui.scroll(column),ui.scroll(analysisPage),ui.scroll(reportPage),ui.scroll(hostPage)));
+    }
+
+    private static YHostedLogLevel logLevel(String level){
+        if(level==null)return YHostedLogLevel.INFO;
+        switch(level){
+            case "E": case "F": return YHostedLogLevel.ERROR;
+            case "W": return YHostedLogLevel.WARN;
+            case "D": return YHostedLogLevel.DEBUG;
+            case "V": return YHostedLogLevel.VERBOSE;
+            default: return YHostedLogLevel.INFO;
+        }
+    }
+    private static String logTime(long millis){
+        return new java.text.SimpleDateFormat("HH:mm:ss.SSS",java.util.Locale.US).format(new java.util.Date(millis));
     }
 }

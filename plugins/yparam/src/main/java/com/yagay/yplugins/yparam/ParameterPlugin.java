@@ -329,13 +329,21 @@ public final class ParameterPlugin implements YHostedPlugin {
             status.setText(zh ? "读取应用列表…" : "Loading installed apps…");
             try {
                 worker.submit(() -> {
-                    var pm = context.getPackageManager();
                     String self = context.getPackageName();
                     var entries = new ArrayList<String[]>();
-                    for (var info : pm.getInstalledApplications(0)) {
-                        if (info.packageName.equals(self) || info.packageName.equals("android") || info.packageName.equals("com.android.systemui")) continue;
-                        String label = pm.getApplicationLabel(info).toString();
-                        entries.add(new String[]{label, info.packageName});
+                    try {
+                        for (var info : services.device().apps(false)) {
+                            String pkg = info.packageName();
+                            if (pkg.equals(self) || pkg.equals("android") || pkg.equals("com.android.systemui")) continue;
+                            entries.add(new String[]{info.label(), pkg});
+                        }
+                    } catch (SecurityException denied) {
+                        var pm = context.getPackageManager();
+                        for (var info : pm.getInstalledApplications(0)) {
+                            if (info.packageName.equals(self) || info.packageName.equals("android") || info.packageName.equals("com.android.systemui")) continue;
+                            String label = pm.getApplicationLabel(info).toString();
+                            entries.add(new String[]{label, info.packageName});
+                        }
                     }
                     entries.sort(Comparator.comparing((String[] a) -> a[0].toLowerCase(Locale.ROOT)).thenComparing(a -> a[1]));
                     String[] labels = new String[entries.size()];
@@ -376,8 +384,7 @@ public final class ParameterPlugin implements YHostedPlugin {
         actions.addView(ui.button(zh ? "复制当前配置 JSON" : "Copy current profile JSON", () -> {
             String raw = buildJson.get();
             if (raw == null) { status.setText(zh ? "参数不合法，请检查范围及格式" : "Invalid value or format"); return; }
-            var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YParam", raw));
+            try { services.device().writeClipboard("YParam", raw); } catch (SecurityException denied) {}
             status.setText(zh ? "已复制当前配置 JSON" : "Profile JSON copied");
         }));
         actions.addView(ui.button(zh ? "重置全部参数（恢复默认）" : "Reset all overrides (restore defaults)", () ->
@@ -413,22 +420,32 @@ public final class ParameterPlugin implements YHostedPlugin {
         Runnable[] reloadApps = new Runnable[1];
         reloadApps[0] = () -> {
             try {
-                var pm = context.getPackageManager();
                 String self = context.getPackageName();
                 String query = appFilter.getText().toString().trim().toLowerCase(Locale.ROOT);
                 var configured = profiles.profiles();
                 var rows = new ArrayList<String[]>();
-                for (var info : pm.getInstalledApplications(0)) {
-                    String pkg = info.packageName;
+                var deviceApps = new ArrayList<com.yagay.common.services.hosted.YHostedDeviceService.AppInfo>();
+                try {
+                    deviceApps.addAll(services.device().apps(true));
+                } catch (SecurityException denied) {
+                    var pm = context.getPackageManager();
+                    for (var info : pm.getInstalledApplications(0)) {
+                        boolean system = (info.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                        deviceApps.add(new com.yagay.common.services.hosted.YHostedDeviceService.AppInfo(
+                            info.packageName, pm.getApplicationLabel(info).toString(), "", 0, system, info.enabled, false));
+                    }
+                }
+                for (var info : deviceApps) {
+                    String pkg = info.packageName();
                     if (pkg.equals(self) || pkg.equals("android") || pkg.equals("com.android.systemui")) continue;
-                    boolean system = (info.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                    boolean system = info.system();
                     if (system && !showSystem.isChecked()) continue;
                     String profile = configured.getOrDefault(pkg, "{}");
                     int overrides = new AppConfig().overrideCount();
                     try { overrides = new AppConfig().fromJson(profile).overrideCount(); } catch (Exception ignored) {}
                     boolean hasProfile = !"{}".equals(profile) && !profile.isEmpty();
                     if (configuredOnly.isChecked() && !hasProfile) continue;
-                    String label = pm.getApplicationLabel(info).toString();
+                    String label = info.label();
                     if (!query.isEmpty() && !label.toLowerCase(Locale.ROOT).contains(query) && !pkg.toLowerCase(Locale.ROOT).contains(query)) continue;
                     rows.add(new String[]{label + " (" + pkg + ") · " + (hasProfile ? (zh ? "已配置 " : "configured ") + overrides : (zh ? "未配置" : "no profile")), pkg});
                 }
@@ -460,8 +477,7 @@ public final class ParameterPlugin implements YHostedPlugin {
         });
         appsCard.addView(ui.button(zh ? "刷新应用列表" : "Refresh app list", () -> reloadApps[0].run()));
         appsCard.addView(ui.button(zh ? "复制已选包名" : "Copy selected package", () -> {
-            var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YParam", target.getText().toString().trim()));
+            try { services.device().writeClipboard("YParam", target.getText().toString().trim()); } catch (SecurityException denied) {}
             appStatus.setText(zh ? "已复制包名" : "Package copied");
         }));
         reloadApps[0].run();
@@ -563,7 +579,7 @@ public final class ParameterPlugin implements YHostedPlugin {
             worker.submit(() -> {
                 try {
                     profiles.save(process, raw);
-                    services.events().publish("yparam", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                    if(services.capabilityGranted("host_events"))services.events().publish("yparam", YHostedTargetContext.REFRESH_TOPIC, "changed");
                     status.post(() -> { refresh.run(); status.setText(zh ? "已保存；请检查作用域或重启目标进程" : "Saved; check scope or restart target process"); });
                 } catch (Exception e) { status.post(() -> status.setText(zh ? "保存失败：目标或配置无效 / 超过上限" : "Save failed: invalid target/profile or limit exceeded")); }
                 return null;

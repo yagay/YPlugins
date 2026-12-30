@@ -360,10 +360,16 @@ public final class NotificationPlugin implements YHostedPlugin {
             updateAppRule(page,status,rulePkg.getText().toString().trim(),"allow",zh,renderRules)));
         ruleCard.addView(ui.button(zh?"选择已安装应用":"Pick installed app",()->{
             try{worker.submit(()->{
-                var pm=context.getPackageManager();
                 var entries=new ArrayList<String[]>();
-                for(var info:pm.getInstalledApplications(0)){
-                    entries.add(new String[]{pm.getApplicationLabel(info).toString(),info.packageName});
+                try{
+                    for(var info:services.device().apps(false)){
+                        entries.add(new String[]{info.label(),info.packageName()});
+                    }
+                }catch(SecurityException denied){
+                    var pm=context.getPackageManager();
+                    for(var info:pm.getInstalledApplications(0)){
+                        entries.add(new String[]{pm.getApplicationLabel(info).toString(),info.packageName});
+                    }
                 }
                 entries.sort(Comparator.comparing((String[] a)->a[0].toLowerCase(Locale.ROOT)).thenComparing(a->a[1]));
                 String[] labels=new String[entries.size()];
@@ -396,7 +402,7 @@ public final class NotificationPlugin implements YHostedPlugin {
                         "uiHooks",uiHooks.isChecked(),"hideClipboardOverlay",hideClipboard.isChecked()))==YConfigStore.Result.STALE)
                         throw new IllegalStateException("settings busy");
                     applyCapture();history.prune(keep);
-                    services.events().publish("ynotify",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed");
+                    if(services.capabilityGranted("host_events"))services.events().publish("ynotify",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed");
                     page.post(refresh);
                 }catch(Exception e){page.post(()->status.setText(zh?"无法保存设置":"Could not save settings"));}
                 return null;
@@ -521,8 +527,7 @@ public final class NotificationPlugin implements YHostedPlugin {
                 .setNeutralButton(zh?"应用采集规则":"App capture rule",(dialog,which)->
                     editAppRule(ui,page,status,row.pkg(),zh,refresh))
                 .setNegativeButton(zh?"复制全文":"Copy all",(dialog,which)->{
-                    var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YNotify",row.title()+"\n"+row.text()));
+                    try{services.device().writeClipboard("YNotify",row.title()+"\n"+row.text());}catch(SecurityException denied){}
                     status.setText(zh?"已复制通知内容":"Notification copied");
                 }).show();
         });

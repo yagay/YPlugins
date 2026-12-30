@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
 import com.yagay.common.YHostedViews
+import com.yagay.common.hosted.YHostedChartSeries
 import com.yagay.common.sdk.YCommon
 import com.yagay.common.sdk.concurrent.YTaskScope
 import com.yagay.common.sdk.config.YConfigStore
@@ -157,6 +158,11 @@ class TaskManagerPlugin : YHostedPlugin {
         val sortDesc = ui.switchControl(tr("Descending order", "降序排列"), config.snapshot().values().flag("sortDesc", true))
         val list = ui.list()
         val controls = ui.card(page)
+        val charts = ui.card(page)
+        val cpuGauge = ui.gauge(0f, 100f, tr("CPU", "CPU"), "%")
+        val ramGauge = ui.gauge(0f, 100f, tr("RAM", "内存"), "%")
+        val historyChart = ui.lineChart()
+        charts.addView(cpuGauge); charts.addView(ramGauge); charts.addView(historyChart)
         val frameworkStatus = ui.summary(tr("LSPosed: not checked", "LSPosed：未检测"))
         controls.addView(mode); controls.addView(status); controls.addView(frameworkStatus); controls.addView(refresh); controls.addView(auto)
         controls.addView(intervalPicker); controls.addView(filter)
@@ -222,10 +228,14 @@ class TaskManagerPlugin : YHostedPlugin {
 
         fun copyText(label: String, text: String) {
             try {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
-                status.text = tr("Copied to clipboard", "已复制到剪贴板")
-            } catch (_: Exception) { }
+                if (services.device().writeClipboard(label, text)) {
+                    status.text = tr("Copied to clipboard", "已复制到剪贴板")
+                } else {
+                    status.text = tr("Grant clipboard access in YPlugs", "请在 YPlugs 授权剪贴板")
+                }
+            } catch (_: Exception) {
+                status.text = tr("Grant clipboard access in YPlugs", "请在 YPlugs 授权剪贴板")
+            }
         }
 
         fun launchApp(pkg: String) {
@@ -367,6 +377,38 @@ class TaskManagerPlugin : YHostedPlugin {
             }
         }
 
+        fun updateCharts(selected: Int) {
+            if (selected == 1) {
+                val cpu = cpuHistory.lastOrNull() ?: 0f
+                val ram = ramHistory.lastOrNull() ?: 0f
+                cpuGauge.setMaximum(100f); cpuGauge.setValue(cpu, tr("CPU", "CPU"), "%")
+                ramGauge.setMaximum(100f); ramGauge.setValue(ram, tr("RAM", "内存"), "%")
+                historyChart.setSeries(listOf(
+                    YHostedChartSeries(tr("CPU %", "CPU %"), cpuHistory.toList()),
+                    YHostedChartSeries(tr("RAM %", "内存 %"), ramHistory.toList())
+                ))
+            } else if (selected == 2) {
+                val gpu = gpuHistory.lastOrNull() ?: 0f
+                cpuGauge.setMaximum(100f); cpuGauge.setValue(gpu, tr("GPU", "GPU"), "%")
+                ramGauge.setValue(0f, tr("RAM", "内存"), "%")
+                historyChart.setSeries(listOf(YHostedChartSeries(tr("GPU %", "GPU %"), gpuHistory.toList())))
+            } else if (selected == 3) {
+                val total = (networkHistory.lastOrNull() ?: 0L).toFloat()
+                cpuGauge.setMaximum(100f); cpuGauge.setValue(0f, tr("Network", "网络"), "B/s")
+                ramGauge.setValue(0f, tr("Total", "总计"), "B/s")
+                historyChart.setSeries(listOf(YHostedChartSeries(tr("Traffic B/s", "流量 B/s"), networkHistory.map { it.toFloat() })))
+            } else {
+                val cpu = rows.mapNotNull { it.cpu }.average().takeIf { !it.isNaN() }?.toFloat() ?: 0f
+                val ram = (rows.sumOf { it.rss }.toFloat() / (1024f * 1024f))
+                cpuGauge.setMaximum(100f); cpuGauge.setValue(cpu, tr("CPU avg", "CPU 均值"), "%")
+                ramGauge.setMaximum(1024f); ramGauge.setValue(ram.coerceAtMost(1024f), tr("Process RSS", "进程内存"), "MiB")
+                historyChart.setSeries(listOf(
+                    YHostedChartSeries(tr("CPU %", "CPU %"), cpuHistory.toList()),
+                    YHostedChartSeries(tr("RAM %", "内存 %"), ramHistory.toList())
+                ))
+            }
+        }
+
         fun collect() {
             if (!active.get() || !refresh.isEnabled) return
             refresh.isEnabled = false
@@ -399,6 +441,7 @@ class TaskManagerPlugin : YHostedPlugin {
                                     if (mode.selectedItemPosition == selected) {
                                         status.text = data.first
                                         ui.setRows(list, data.second)
+                                        updateCharts(selected)
                                     } else collect()
                                 }
                             }
@@ -420,6 +463,7 @@ class TaskManagerPlugin : YHostedPlugin {
                                     "${result.size} ${tr("processes", "个进程")} · ${result.count { it.kind == 0 }} ${tr("user", "用户")} · ${result.count { it.kind == 1 }} ${tr("system", "系统")} · ${result.count { it.kind == 2 }} Linux"
                                 else tr("Authorize Root in YPlugs first", "请先在 YPlugs 授权 Root")
                                 render()
+                                updateCharts(selected)
                                 refresh.isEnabled = true
                             }
                         }

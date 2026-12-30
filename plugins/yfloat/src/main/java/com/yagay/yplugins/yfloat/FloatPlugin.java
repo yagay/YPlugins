@@ -213,7 +213,7 @@ public final class FloatPlugin implements YHostedPlugin {
                     ui.dialog(zh ? "OCR 识别结果" : "OCR result", text.length() > 600 ? text.substring(0, 600) + "…" : text)
                         .setMessage(null).setItems(actions, (d, w) -> {
                             if (w == 0) {
-                                copyToClipboard(context, text);
+                                copyToClipboard(text);
                                 status.setText(zh ? "已复制全文" : "Copied all");
                             } else if (w == 1 && !tokens.isEmpty()) {
                                 var labels = new ArrayList<String>();
@@ -225,7 +225,7 @@ public final class FloatPlugin implements YHostedPlugin {
                                 ui.dialog(zh ? "选择 OCR 词" : "Select OCR word", "").setMessage(null)
                                     .setItems(labels.toArray(new String[0]), (dd, ww) -> {
                                         String word = OcrSelectionText.selected(tokens, spans, List.of(indices.get(ww)), lines);
-                                        copyToClipboard(context, word);
+                                        copyToClipboard(word);
                                         status.setText(zh ? "已复制所选词" : "Selected word copied");
                                     }).show();
                             } else if (w == 2) {
@@ -238,9 +238,8 @@ public final class FloatPlugin implements YHostedPlugin {
         } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
     }
 
-    private static void copyToClipboard(Context context, String text) {
-        var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFloat OCR", text));
+    private void copyToClipboard(String text) {
+        try { services.device().writeClipboard("YFloat OCR", text); } catch (SecurityException denied) {}
     }
 
     private void exportText(Context context, YHostedViews ui, View page, android.widget.TextView status, String text, boolean zh) {
@@ -308,7 +307,7 @@ public final class FloatPlugin implements YHostedPlugin {
                 case "send_text" -> intent = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, value);
                 case "translate" -> intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://translate.google.com/?text=" + android.net.Uri.encode(value)));
                 case "view_text" -> {
-                    uiDialogText(context, action.optString("label", "YFloat"), value, status, zh);
+                    uiDialogText(action.optString("label", "YFloat"), value, status, zh);
                     return;
                 }
                 default -> { status.setText(zh ? "未知动作类型" : "Unknown action type"); return; }
@@ -321,9 +320,8 @@ public final class FloatPlugin implements YHostedPlugin {
         }
     }
 
-    private static void uiDialogText(Context context, String title, String text, android.widget.TextView status, boolean zh) {
-        var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFloat", text));
+    private void uiDialogText(String title, String text, android.widget.TextView status, boolean zh) {
+        try { services.device().writeClipboard("YFloat", text); } catch (SecurityException denied) {}
         status.setText(zh ? "文本已复制到剪贴板" : "Text copied to clipboard");
     }
 
@@ -599,7 +597,7 @@ public final class FloatPlugin implements YHostedPlugin {
                         var current = config.refresh();
                         if (config.patch(current.revision(), changes) == YConfigStore.Result.STALE)
                             throw new IllegalStateException("settings busy");
-                        services.events().publish("yfloat", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                        if(services.capabilityGranted("host_events"))services.events().publish("yfloat", YHostedTargetContext.REFRESH_TOPIC, "changed");
                         note(zh ? "保存配置" : "Saved settings");
                         status.post(() -> status.setText(zh ? "已保存；请在 YPlugs 检查权限与作用域状态" : "Saved; check permissions & scope in YPlugs"));
                     } catch (Exception e) {
@@ -618,7 +616,7 @@ public final class FloatPlugin implements YHostedPlugin {
                         var current = config.refresh();
                         if (config.patch(current.revision(), Map.of("secureCaptureUntil", until)) == YConfigStore.Result.STALE)
                             throw new IllegalStateException("settings busy");
-                        services.events().publish("yfloat", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                        if(services.capabilityGranted("host_events"))services.events().publish("yfloat", YHostedTargetContext.REFRESH_TOPIC, "changed");
                         note(zh ? "开启 30 秒安全截图许可" : "Armed 30s secure capture lease");
                         status.post(() -> leaseStatus.setText(zh
                             ? "已开启 30 秒安全截图许可；请立即执行截图操作"
@@ -667,7 +665,7 @@ public final class FloatPlugin implements YHostedPlugin {
         }));
         resultCard.addView(ui.button(zh ? "复制最近 OCR 文本" : "Copy latest OCR text", () -> {
             if (lastOcrText.isEmpty()) { status.setText(zh ? "尚无 OCR 结果" : "No OCR result yet"); return; }
-            copyToClipboard(context, lastOcrText);
+            copyToClipboard(lastOcrText);
             status.setText(zh ? "已复制最近 OCR 文本" : "Latest OCR text copied");
         }));
         resultCard.addView(ui.button(zh ? "导出最近 OCR 文本为 TXT" : "Export latest OCR text as TXT", () -> {
@@ -682,7 +680,7 @@ public final class FloatPlugin implements YHostedPlugin {
             ui.dialog(zh ? "OCR 历史" : "OCR history", previewText(text)).setMessage(null)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setItems(choices, (d, w) -> {
-                    if (w == 0) { copyToClipboard(context, text); status.setText(zh ? "已复制历史文本" : "History text copied"); }
+                    if (w == 0) { copyToClipboard(text); status.setText(zh ? "已复制历史文本" : "History text copied"); }
                     else if (w == 1) exportText(context, ui, page, status, text, zh);
                     else { lastOcrText = text; renderResults.run(); status.setText(zh ? "已设为当前 OCR 文本" : "Set as current OCR text"); }
                 }).show();
@@ -733,7 +731,7 @@ public final class FloatPlugin implements YHostedPlugin {
                     try {
                         var current = config.refresh();
                         if (config.patch(current.revision(), changes) == YConfigStore.Result.STALE) throw new IllegalStateException("settings busy");
-                        services.events().publish("yfloat", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                        if(services.capabilityGranted("host_events"))services.events().publish("yfloat", YHostedTargetContext.REFRESH_TOPIC, "changed");
                         note(zh ? "保存 OCR 显示设置" : "Saved OCR display settings");
                         page.post(() -> status.setText(zh ? "OCR 显示设置已保存" : "OCR display settings saved"));
                     } catch (Exception error) { page.post(() -> status.setText(zh ? "保存失败" : "Save failed")); }

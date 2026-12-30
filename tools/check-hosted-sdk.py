@@ -9,7 +9,7 @@ import zipfile
 base = pathlib.Path(sys.argv[1]).resolve()
 lock = json.loads(pathlib.Path('ycommon.lock.json').read_text())
 version = lock['version']
-expected = {'core','ui','hook','hook-modern','dexkit','media','services','androidx','compose'}
+expected = {'core','ui','hook','hook-modern','dexkit','media','services','androidx','compose','web'}
 def require(ok, message):
     if not ok:
         raise SystemExit(message)

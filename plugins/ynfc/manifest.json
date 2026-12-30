@@ -1,8 +1,8 @@
 {
   "id": "ynfc",
   "name": "YNFC",
-  "version": "2.0.4",
-  "versionCode": 20004,
+  "version": "2.1.0",
+  "versionCode": 20100,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ynfc.NfcPlugin",
@@ -20,6 +20,16 @@
     {
       "id": "documents",
       "purpose": "Export access cards JSON and NFC diagnostics to a user-selected folder",
+      "required": false
+    },
+    {
+      "id": "host_events",
+      "purpose": "Publish NFC target configuration refresh events",
+      "required": false
+    },
+    {
+      "id": "clipboard",
+      "purpose": "Copy access card JSON and UID values",
       "required": false
     }
   ]

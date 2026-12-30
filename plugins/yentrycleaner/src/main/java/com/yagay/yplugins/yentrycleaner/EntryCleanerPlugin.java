@@ -257,8 +257,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                                                     case 2 -> appendOrdered(shareInput, pkg);
                                                     case 3 -> appendSet(packages, pkg);
                                                     default -> {
-                                                        var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                                        if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YEntryCleaner", pkg));
+                                                        try { services.device().writeClipboard("YEntryCleaner", pkg); } catch (SecurityException denied) {}
                                                         status.setText(zh ? "已复制包名" : "Package copied");
                                                     }
                                                 }
@@ -410,8 +409,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setItems(actions, (d, w) -> {
                     if (w == 3) {
-                        var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                        if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YEntryCleaner", entry.pkg() + "/" + entry.cls()));
+                        try { services.device().writeClipboard("YEntryCleaner", entry.pkg() + "/" + entry.cls()); } catch (SecurityException denied) {}
                         status.setText(zh ? "已复制组件标识" : "Component copied");
                     } else if (w == 2) {
                         toggleLock(entry.pkg(), entry.cls(), userId, !isLocked, zh, page, status, () -> {
@@ -541,7 +539,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                         var current = config.refresh();
                         if (config.patch(current.revision(), changes) == YConfigStore.Result.STALE)
                             throw new IllegalStateException("settings busy");
-                        services.events().publish("yentrycleaner", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                        if(services.capabilityGranted("host_events"))services.events().publish("yentrycleaner", YHostedTargetContext.REFRESH_TOPIC, "changed");
                         note(zh ? "保存配置" : "Saved settings");
                         status.post(() -> {
                             packages.setText(pkgs);
@@ -558,8 +556,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         actions.addView(ui.button(zh ? "复制规则配置 JSON" : "Copy rules JSON", () -> {
             try {
                 var snapshot = config.snapshot().values().snapshot();
-                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YEntryCleaner", new JSONObject(snapshot).toString(2)));
+                try { services.device().writeClipboard("YEntryCleaner", new JSONObject(snapshot).toString(2)); } catch (SecurityException denied) {}
                 status.setText(zh ? "已复制规则 JSON" : "Rules JSON copied");
             } catch (Exception error) { status.setText(zh ? "复制失败" : "Copy failed"); }
         }));
@@ -858,7 +855,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                         else if (!keys.contains(key)) keys.add(key);
                         if (config.patch(current.revision(),
                             Map.of("disabledComponents", joinDisabledComponents(keys))) != YConfigStore.Result.STALE) {
-                            services.events().publish("yentrycleaner", YHostedTargetContext.REFRESH_TOPIC, "component_state");
+                            if(services.capabilityGranted("host_events"))services.events().publish("yentrycleaner", YHostedTargetContext.REFRESH_TOPIC, "component_state");
                         }
                     } catch (Exception ignored) {
                         // Root action succeeded; guard policy refresh will retry on next save.

@@ -375,8 +375,7 @@ public final class PowerPlugin implements YHostedPlugin {
                         diagSummary.setText(text.length() > 800 ? text.substring(0, 800) + "…" : text);
                         ui.dialog(zh ? "YPowerTrace 日志分析" : "YPowerTrace log analysis", text)
                             .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
-                                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YPower trace", text));
+                                try { services.device().writeClipboard("YPower trace", text); } catch (SecurityException denied) {}
                                 status.setText(zh ? "已复制分析结果" : "Analysis copied");
                             }).setNegativeButton(android.R.string.cancel, null).show();
                     });
@@ -396,8 +395,7 @@ public final class PowerPlugin implements YHostedPlugin {
                         diagSummary.setText(text.length() > 800 ? text.substring(0, 800) + "…" : text);
                         ui.dialog(zh ? "APK 静态 API 扫描" : "APK static API scan", text)
                             .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
-                                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YPower static scan", text));
+                                try { services.device().writeClipboard("YPower static scan", text); } catch (SecurityException denied) {}
                                 status.setText(zh ? "已复制扫描结果" : "Scan copied");
                             }).setNegativeButton(android.R.string.cancel, null).show();
                     });
@@ -412,8 +410,7 @@ public final class PowerPlugin implements YHostedPlugin {
             String advice = recommendations(snapshotFindings, zh);
             ui.dialog(zh ? "修复建议" : "Fix recommendations", advice)
                 .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
-                    var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YPower recommendations", advice));
+                    try { services.device().writeClipboard("YPower recommendations", advice); } catch (SecurityException denied) {}
                     status.setText(zh ? "已复制修复建议" : "Recommendations copied");
                 }).setNegativeButton(android.R.string.cancel, null).show();
         }));
@@ -704,7 +701,7 @@ public final class PowerPlugin implements YHostedPlugin {
             worker.submit(() -> {
                 try {
                     profiles.save(process, raw);
-                    services.events().publish("ypower", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                    if(services.capabilityGranted("host_events"))services.events().publish("ypower", YHostedTargetContext.REFRESH_TOPIC, "changed");
                     status.post(() -> { refresh.run(); status.setText(zh ? "已保存；请检查作用域或重启目标进程" : "Saved; check scope or restart target process"); });
                 } catch (Exception e) {
                     status.post(() -> status.setText(zh ? "保存失败：目标或配置无效" : "Save failed: invalid target or profile"));

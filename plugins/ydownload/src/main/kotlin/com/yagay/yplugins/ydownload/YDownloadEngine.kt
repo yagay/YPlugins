@@ -36,6 +36,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.yagay.common.services.hosted.YHostedDeviceService
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -47,6 +48,7 @@ class YDownloadEngine(
     private val logger: TransferLog,
     private val canAccessDocuments: () -> Boolean,
     private val patchSettings: () -> YDownloadSystemPatchSettings,
+    private val networkSnapshot: (() -> YHostedDeviceService.NetworkSnapshot?)? = null,
 ) {
     private val appContext =
         context.applicationContext
@@ -1196,6 +1198,7 @@ class YDownloadEngine(
     }
 
     private fun isNetworkConnected(): Boolean {
+        networkSnapshot?.invoke()?.let { return it.connected() }
         val network =
             connectivity.activeNetwork
                 ?: return false
@@ -1208,6 +1211,7 @@ class YDownloadEngine(
     }
 
     private fun isWifiConnected(): Boolean {
+        networkSnapshot?.invoke()?.let { return it.wifi() }
         val network =
             connectivity.activeNetwork
                 ?: return false

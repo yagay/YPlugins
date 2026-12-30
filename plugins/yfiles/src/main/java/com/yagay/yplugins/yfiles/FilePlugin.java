@@ -12,6 +12,7 @@ import com.yagay.common.sdk.plugin.hosted.YHostedPlugin;
 import com.yagay.common.sdk.plugin.hosted.YHostedPluginAccess;
 import com.yagay.common.services.hosted.YHostedServices;
 import com.yagay.common.services.hosted.YHostedDocumentTree;
+import com.yagay.common.services.hosted.YHostedFileService;
 import java.util.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -517,31 +518,21 @@ public final class FilePlugin implements YHostedPlugin {
             return out.toByteArray();
         }
     }
-    private String sha256(Context context,Uri uri)throws Exception{
-        var digest=java.security.MessageDigest.getInstance("SHA-256");
-        try(var input=context.getContentResolver().openInputStream(uri)){
-            if(input==null)throw new java.io.IOException("stream unavailable");
-            byte[] buffer=new byte[64*1024];int count;
-            while((count=input.read(buffer))!=-1){
-                if(!active.get()||Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("cancelled");
-                digest.update(buffer,0,count);
-            }
-        }
-        var hex=new StringBuilder();
-        for(byte b:digest.digest())hex.append(String.format(Locale.ROOT,"%02x",b&0xff));
-        return hex.toString();
+    private String sha256(YHostedDocumentTree tree,Uri uri)throws Exception{
+        var result=services.files(tree).sha256(uri);
+        if(!active.get()||Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("cancelled");
+        return result.hex();
     }
     private void showSha256(Context context,YHostedViews ui,android.widget.TextView status,
                             Uri treeUri,YHostedDocumentTree.Item item,boolean zh){
         status.setText(zh?"正在计算 SHA-256…":"Computing SHA-256…");
         try{worker.submit(()->{
             try{
-                var digest=sha256(context,item.uri());
+                var digest=sha256(services.openTree(context,treeUri),item.uri());
                 status.post(()->{
                     if(!active.get())return;
                     status.setText((zh?"SHA-256：":"SHA-256: ")+digest);
-                    var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFiles SHA-256",digest));
+                    try{services.device().writeClipboard("YFiles SHA-256",digest);}catch(SecurityException denied){}
                     ui.dialog(item.name(),"SHA-256\n"+digest).setPositiveButton(android.R.string.ok,null).show();
                 });
             }catch(Exception error){status.post(()->{if(active.get())status.setText(zh?"计算 SHA-256 失败":"SHA-256 failed");});}
@@ -562,8 +553,7 @@ public final class FilePlugin implements YHostedPlugin {
                     if(!editable){
                         ui.dialog(item.name(),(truncated?(zh?"[仅预览前 128 KiB]\n":"[Preview limited to first 128 KiB]\n"):"")+text)
                             .setPositiveButton(zh?"复制文本":"Copy text",(d,w)->{
-                                var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText(item.name(),text));
+                                try{services.device().writeClipboard(item.name(),text);}catch(SecurityException denied){}
                                 status.setText(zh?"文本已复制":"Text copied");
                             }).setNegativeButton(android.R.string.cancel,null).show();
                         return;
@@ -598,33 +588,18 @@ public final class FilePlugin implements YHostedPlugin {
         });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
     }
     private void showHexPreview(Context context,YHostedViews ui,android.widget.TextView status,
-                                YHostedDocumentTree.Item item,boolean zh){
+                                Uri treeUri,YHostedDocumentTree.Item item,boolean zh){
         status.setText(zh?"正在读取十六进制…":"Reading hex…");
         try{worker.submit(()->{
             try{
-                byte[] bytes=readPrefix(context,item.uri(),4096);
-                var out=new StringBuilder();
-                for(int offset=0;offset<bytes.length;offset+=16){
-                    out.append(String.format(Locale.ROOT,"%08X  ",offset));
-                    var ascii=new StringBuilder();
-                    for(int i=0;i<16;i++){
-                        if(offset+i<bytes.length){
-                            int value=bytes[i+offset]&0xff;
-                            out.append(String.format(Locale.ROOT,"%02X ",value));
-                            ascii.append(value>=32&&value<127?(char)value:'.');
-                        }else out.append("   ");
-                        if(i==7)out.append(' ');
-                    }
-                    out.append(" |").append(ascii).append("|\n");
-                }
-                String hex=out.toString();
+                var tree=services.openTree(context,treeUri);
+                String hex=services.files(tree).hexPreview(item.uri(),4096);
                 status.post(()->{
                     if(!active.get())return;
                     status.setText("");
                     ui.dialog(item.name(),(zh?"前 4096 字节：":"First 4096 bytes:")+"\n"+hex)
                         .setPositiveButton(zh?"复制":"Copy",(d,w)->{
-                            var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
-                            if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText(item.name(),hex));
+                            try{services.device().writeClipboard(item.name(),hex);}catch(SecurityException denied){}
                             status.setText(zh?"十六进制已复制":"Hex copied");
                         }).setNegativeButton(android.R.string.cancel,null).show();
                 });
@@ -668,7 +643,7 @@ public final class FilePlugin implements YHostedPlugin {
                         var byHash=new LinkedHashMap<String,List<YHostedDocumentTree.Item>>();
                         for(var file:group){
                             hashed++;
-                            try{byHash.computeIfAbsent(sha256(context,file.uri()),k->new ArrayList<>()).add(file);}catch(Exception ignored){}
+                            try{byHash.computeIfAbsent(sha256(tree,file.uri()),k->new ArrayList<>()).add(file);}catch(Exception ignored){}
                         }
                         for(var same:byHash.values()){
                             if(same.size()<2)continue;
@@ -707,8 +682,7 @@ public final class FilePlugin implements YHostedPlugin {
                     status.setText("");
                     ui.dialog(duplicates?(zh?"重复文件检测":"Duplicate files"):(cleanup?(zh?"清理报告":"Cleanup report"):(zh?"目录分析":"Folder analysis")),report)
                         .setPositiveButton(zh?"复制报告":"Copy report",(d,w)->{
-                            var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
-                            if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFiles report",report));
+                            try{services.device().writeClipboard("YFiles report",report);}catch(SecurityException denied){}
                             status.setText(zh?"报告已复制":"Report copied");
                         }).setNegativeButton(android.R.string.cancel,null).show();
                 });
@@ -1116,7 +1090,7 @@ public final class FilePlugin implements YHostedPlugin {
                 } else if(action.equals(textEdit)){
                     showTextPreview(context,ui,status,item,true,zh);
                 } else if(action.equals(hexPreview)){
-                    showHexPreview(context,ui,status,item,zh);
+                    if(state.tree!=null)showHexPreview(context,ui,status,state.tree,item,zh);
                 } else if (action.equals(browse)) {
                     Uri sourceParent=state.path.peekLast();
                     if(sourceParent!=null&&state.tree!=null)browseZip(context,ui,page,status,state.tree,sourceParent,item,zh);
@@ -1152,8 +1126,7 @@ public final class FilePlugin implements YHostedPlugin {
                         +(zh?"\nURI：":"\nURI: ")+item.uri();
                     ui.dialog(item.name(),message)
                         .setPositiveButton(zh?"复制信息":"Copy",(dd,ww)->{
-                            var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
-                            if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFiles",message));
+                            try{services.device().writeClipboard("YFiles",message);}catch(SecurityException denied){}
                             status.setText(zh?"已复制文件信息":"File info copied");
                         })
                         .setNegativeButton(android.R.string.cancel,null).show();
@@ -1239,7 +1212,7 @@ public final class FilePlugin implements YHostedPlugin {
                 try{
                     var cur=config.refresh();
                     if(config.patch(cur.revision(),changes)==YConfigStore.Result.STALE)throw new IllegalStateException("settings busy");
-                    services.events().publish("yfiles",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed");
+                    if(services.capabilityGranted("host_events"))services.events().publish("yfiles",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed");
                     pickerStatus.post(()->pickerStatus.setText(zh?"已保存；请在 YPlugs 检查作用域并重启目标进程":"Saved; check scope and restart target process"));
                 }catch(Exception e){pickerStatus.post(()->pickerStatus.setText(zh?"保存失败":"Save failed"));}
                 return null;

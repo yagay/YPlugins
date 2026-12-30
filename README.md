@@ -12,12 +12,13 @@ Bundle format: signed ZIP containing manifest.json, classes.dex and signature.si
 
 ## Shared SDK contract
 Every active plugin builds against the complete `hosted-full` runtime exported
-by pinned YCommon: core, ui, hook, hook-modern, dexkit, media, services, androidx,
-compose and their transitive shared libraries. No Common/AndroidX/library class
-may be copied into a plugin payload. Build and signing tasks verify the
-classpath inventory and version. YDiag uses the typed Common host services,
-and no active plugin may import old YSuite or raw Xposed APIs. The legacy
-feature trees remain migration inputs, not working hosted plugins.
+by pinned YCommon 1.0.0-rc.16: core, ui, hook, hook-modern, dexkit, media,
+services, web, androidx, compose and their transitive shared libraries. No
+Common/AndroidX/library class may be copied into a plugin payload. Build and
+signing tasks verify the classpath inventory and version. All active plugins use
+the typed Common host services, and no active plugin may import old YSuite or raw
+Xposed APIs. The legacy feature trees remain migration inputs, not working hosted
+plugins.
 
 Mixed Kotlin/Java plugin sources now use a dedicated AGP payload compiler with
 the exported Common classpath as compileOnly. Only the plugin's classes.jar
@@ -49,13 +50,25 @@ updates to one plugin reuse it and rebuild only that plugin. SDK lock or
 compiler changes rebuild every active plugin. No other plugin version is
 changed by a business plugin-only update.
 
-All active native plugin pages now use Common's YHostedViews, whose theme,
-cards, controls, dialogs, search and list styling come from common-ui.
-This is checked separately from build success and business completeness.
+All active native plugin pages use Common's YHostedViews alias and the Hosted
+UI 2.0 component layer, whose theme, cards, controls, dialogs, search and list
+styling come from common-ui. YDiag adds YHostedLogcatView, YHostedEvidenceView
+and YHostedJsonTreeView; YTaskManager adds YHostedGaugeView and
+YHostedLineChart. This is checked separately from build success and business
+completeness.
+
+All plugins now declare `host_events` for target-refresh and host capability
+events, and guard the event bus so a missing grant degrades cleanly. Plugins
+that copy diagnostics declare `clipboard` and use
+YHostedDeviceService.writeClipboard/readClipboard; YDownload reads active
+network state through YHostedDeviceService.network(); YDiag, YNotify and YParam
+read the installed-app catalog through YHostedDeviceService.apps() with a
+PackageManager fallback. YFiles uses YHostedFileService for SHA-256 and
+hex previews instead of its own digest/hex loops.
 
 YNotify uses the host-owned notification listener through the Common opt-in feed. Capture and content are disabled by default; content uses Common Android Keystore encryption. The embedded history has package filters, paging, explicit retention and clearing. Original Toast/UI events, revision repair and legacy database migration remain incomplete.
 
-YFiles uses the Common-host-owned SAF directory picker and persistent grants, with embedded navigation, search, folder creation, rename, delete and explicit file open. Original remote/root providers and transfer/picker hooks remain incomplete.
+YFiles uses the Common-host-owned SAF directory picker and persistent grants, with embedded navigation, search, folder creation, rename, delete and explicit file open. SHA-256 hashing and hex previews come from YHostedFileService; clipboard copies use YHostedDeviceService. Original remote/root providers and transfer/picker hooks remain incomplete.
 
 Privileged host capabilities (Perfetto, atrace, security/process audits, explicit NFC controller toggle, legacy config probe, OCR engine slot) are implemented in the YPlugs host and invoked by plugins through YCommon's `YEventBus` + `YScopedDiskCache` (`yplugs.capability`); no extra IPC or host framework class is bundled into plugins. `yplugs.lock.json` pins the YPlugs host commit, and `prepare-sdk.sh` rejects a mismatched host checkout.
 

@@ -290,7 +290,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                         if (config.patch(current.revision(), changes) == YConfigStore.Result.STALE)
                             throw new IllegalStateException("settings busy");
                         applyMediaBridge();
-                        services.events().publish("yminiguard", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                        if(services.capabilityGranted("host_events"))services.events().publish("yminiguard", YHostedTargetContext.REFRESH_TOPIC, "changed");
                         note(zh ? "保存配置" : "Saved settings");
                         page.post(() -> {
                             foreground.setText(fg);
@@ -315,7 +315,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                         var current = config.refresh();
                         long next = current.values().longValue("reloadSeq", 0L) + 1L;
                         config.patch(current.revision(), Map.of("reloadSeq", next));
-                        services.events().publish("yminiguard", YHostedTargetContext.REFRESH_TOPIC, "reload");
+                        if(services.capabilityGranted("host_events"))services.events().publish("yminiguard", YHostedTargetContext.REFRESH_TOPIC, "reload");
                         note((zh ? "重载目标配置序列 " : "Reload target sequence ") + next);
                         page.post(() -> status.setText((zh ? "已递增重载序列：" : "Reload sequence incremented: ") + next));
                     } catch (Exception error) { page.post(() -> status.setText(zh ? "重载失败" : "Reload failed")); }
@@ -326,8 +326,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         actions.addView(ui.button(zh ? "复制配置 JSON" : "Copy config JSON", () -> {
             try {
                 var snapshot = config.snapshot().values().snapshot();
-                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YMiniGuard", new org.json.JSONObject(snapshot).toString(2)));
+                try { services.device().writeClipboard("YMiniGuard", new org.json.JSONObject(snapshot).toString(2)); } catch (SecurityException denied) {}
                 status.setText(zh ? "已复制配置 JSON" : "Config JSON copied");
             } catch (Exception error) {
                 status.setText(zh ? "复制失败" : "Copy failed");
@@ -441,8 +440,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                             case 3 -> controller.getTransportControls().skipToNext();
                             case 4 -> controller.getTransportControls().stop();
                             default -> {
-                                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YMiniGuard media", info));
+                                try { services.device().writeClipboard("YMiniGuard media", info); } catch (SecurityException denied) {}
                                 status.setText(zh ? "已复制媒体会话信息" : "Media session info copied");
                             }
                         }

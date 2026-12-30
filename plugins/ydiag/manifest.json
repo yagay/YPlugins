@@ -1,8 +1,8 @@
 {
   "id": "ydiag",
   "name": "YDiag",
-  "version": "2.0.10",
-  "versionCode": 20010,
+  "version": "2.1.0",
+  "versionCode": 20100,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ydiag.DiagnosticPlugin",
@@ -20,6 +20,21 @@
     {
       "id": "root",
       "purpose": "Collect bounded logcat and process snapshots for diagnostics",
+      "required": false
+    },
+    {
+      "id": "host_events",
+      "purpose": "Publish target configuration refresh events and bridge host capabilities",
+      "required": false
+    },
+    {
+      "id": "clipboard",
+      "purpose": "Copy diagnostic reports and sessions to the clipboard",
+      "required": false
+    },
+    {
+      "id": "package_query",
+      "purpose": "List installed applications for the diagnostic target picker",
       "required": false
     }
   ]

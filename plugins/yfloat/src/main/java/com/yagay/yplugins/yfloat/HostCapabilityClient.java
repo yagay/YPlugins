@@ -18,6 +18,7 @@ public final class HostCapabilityClient {
     private HostCapabilityClient() { }
 
     public static JSONObject call(YHostedServices services, String pluginId, String code, JSONObject args) {
+        if (!services.capabilityGranted("host_events")) return error("CAPABILITY_DENIED", "host_events not granted");
         String id = pluginId + "-" + System.nanoTime();
         try {
             JSONObject request = new JSONObject()

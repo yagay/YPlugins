@@ -13,6 +13,8 @@ record NotificationAppRules(Set<String> ignored, Set<String> metadataOnly) {
         if (ignored.contains(entry.packageName())) return null;
         if (!metadataOnly.contains(entry.packageName()) || entry.redacted()) return entry;
         return new YHostedNotificationFeed.Entry(entry.packageName(), entry.keyDigest(), entry.postedAt(),
-            entry.observedAt(), entry.event(), entry.category(), entry.channel(), entry.ongoing(), true, "", "");
+            entry.observedAt(), entry.event(), entry.category(), entry.channel(), entry.ongoing(), true, "", "",
+            entry.clearable(), entry.groupSummary(), entry.bubble(), entry.fullscreen(),
+            entry.flags(), entry.visibility(), entry.number(), entry.groupDigest());
     }
 }

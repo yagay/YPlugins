@@ -1,8 +1,8 @@
 {
   "id": "ydownload",
   "name": "YDownload",
-  "version": "2.0.4",
-  "versionCode": 20004,
+  "version": "2.1.0",
+  "versionCode": 20100,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ydownload.DownloadPlugin",
@@ -21,6 +21,21 @@
       "id": "background_work",
       "purpose": "Run and resume queued downloads",
       "required": true
+    },
+    {
+      "id": "host_events",
+      "purpose": "Publish download target configuration refresh events",
+      "required": false
+    },
+    {
+      "id": "clipboard",
+      "purpose": "Import URLs from and copy task details to the clipboard",
+      "required": false
+    },
+    {
+      "id": "network_state",
+      "purpose": "Read active network transport through the host device service",
+      "required": false
     }
   ]
 }

@@ -1,8 +1,8 @@
 {
   "id": "yparam",
   "name": "YParam",
-  "version": "2.0.5",
-  "versionCode": 20005,
+  "version": "2.1.0",
+  "versionCode": 20100,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.yparam.ParameterPlugin",
@@ -15,6 +15,21 @@
     {
       "id": "root",
       "purpose": "Delegate legacy YSuite configuration probe to YPlugs host",
+      "required": false
+    },
+    {
+      "id": "host_events",
+      "purpose": "Publish parameter target configuration refresh events",
+      "required": false
+    },
+    {
+      "id": "clipboard",
+      "purpose": "Copy profile JSON and selected package names",
+      "required": false
+    },
+    {
+      "id": "package_query",
+      "purpose": "List installed applications for the profile picker",
       "required": false
     }
   ]

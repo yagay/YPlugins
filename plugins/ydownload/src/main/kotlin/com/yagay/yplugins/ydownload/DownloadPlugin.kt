@@ -36,7 +36,9 @@ class DownloadPlugin:YHostedPlugin {
         metadata=YDownloadMetadataFetcher(client)
         scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
         engine=YDownloadEngine(application,repository,settings,client,TransferLog(common),
-            { services.capabilityGranted("documents") }) { settings.patch() }
+            { services.capabilityGranted("documents") }, { settings.patch() }) {
+            if(services.capabilityGranted("network_state"))runCatching{services.device().network()}.getOrNull() else null
+        }
         try {
             YHostedBackgroundWorker.register(application, access) { engine.awaitQueue() }
         } catch (error: Exception) {
@@ -241,8 +243,7 @@ class DownloadPlugin:YHostedPlugin {
                 .setPositiveButton(android.R.string.ok){_,_->action{targets.forEach{engine.remove(it,true)}}}.show()
         })
         taskControls.addView(ui.button(word("从剪贴板 / 文本导入 URL","Import URLs from clipboard / text")){
-            val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            val pasted=clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            val pasted=if(services.capabilityGranted("clipboard"))runCatching{services.device().readClipboard()}.getOrDefault("") else ""
             val input=ui.search(word("每行一个 URL（最多 20 个）","One URL per line (max 20)"))
             input.setSingleLine(false);input.setMinLines(4);input.setText(pasted)
             ui.dialog(word("批量导入下载链接","Import download URLs"),"").setView(input)
@@ -284,8 +285,7 @@ class DownloadPlugin:YHostedPlugin {
             val preview=if(full.length>12000)full.take(12000)+"\n…" else full
             ui.dialog(word("任务列表 JSON","Task list JSON"),preview)
                 .setPositiveButton(word("复制","Copy")){_,_->
-                    val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("YDownload tasks",full))
+                    runCatching{services.device().writeClipboard("YDownload tasks",full)}
                     status.text=word("已复制任务列表","Task list copied")
                 }
                 .setNegativeButton(android.R.string.cancel,null).show()
@@ -305,8 +305,7 @@ class DownloadPlugin:YHostedPlugin {
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(item.mimeType.ifBlank{"*/*"}).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),word("分享文件","Share file")))
                     }catch(e:Exception){status.text=word("文件不可分享","File unavailable")}
                     8->{
-                        val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("YDownload URL",item.url))
+                        runCatching{services.device().writeClipboard("YDownload URL",item.url)}
                         status.text=word("已复制下载链接","Download URL copied")
                     }
                     9->try{
@@ -370,8 +369,7 @@ class DownloadPlugin:YHostedPlugin {
                             (item.errorMessage?.let{word("错误：","Error: ")+it+"\n"}?:"")
                         ui.dialog(item.fileName,detail)
                             .setPositiveButton(word("复制详情","Copy details")){_,_->
-                                val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("YDownload task",detail))
+                                runCatching{services.device().writeClipboard("YDownload task",detail)}
                                 status.text=word("已复制任务详情","Task details copied")
                             }
                             .setNegativeButton(android.R.string.cancel,null).show()
@@ -508,7 +506,7 @@ class DownloadPlugin:YHostedPlugin {
                 "throttlePackages" to throttleRaw)
             action{
                 settings.save(changes)
-                services.events().publish("ydownload",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed")
+                if(services.capabilityGranted("host_events"))services.events().publish("ydownload",com.yagay.common.sdk.plugin.hosted.YHostedTargetContext.REFRESH_TOPIC,"changed")
             }
         })
         val formScroll=ui.scroll(form);val optionsScroll=ui.scroll(options)

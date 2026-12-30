@@ -174,7 +174,7 @@ public final class NfcPlugin implements YHostedPlugin {
                         var current = config.refresh();
                         if (config.patch(current.revision(), changes) == YConfigStore.Result.STALE)
                             throw new IllegalStateException("settings busy");
-                        services.events().publish("ynfc", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                        if(services.capabilityGranted("host_events"))services.events().publish("ynfc", YHostedTargetContext.REFRESH_TOPIC, "changed");
                         page.post(() -> {
                             if (after != null) after.run();
                         });
@@ -311,8 +311,7 @@ public final class NfcPlugin implements YHostedPlugin {
             String json = array.toString();
             ui.dialog(zh ? "门禁卡 JSON" : "Access cards JSON", json)
                 .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
-                    var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YNFC cards", json));
+                    try { services.device().writeClipboard("YNFC cards", json); } catch (SecurityException denied) {}
                     status.setText(zh ? "已复制门禁卡 JSON" : "Cards JSON copied");
                 })
                 .setNeutralButton(zh ? "保存到文件夹" : "Save to folder", (d, w) -> {
@@ -375,8 +374,7 @@ public final class NfcPlugin implements YHostedPlugin {
                             case 1 -> applyCard.accept(chosen, false);
                             case 2 -> openEditor.accept(chosen);
                             case 3 -> {
-                                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YNFC UID", chosen.uid()));
+                                try { services.device().writeClipboard("YNFC UID", chosen.uid()); } catch (SecurityException denied) {}
                                 status.setText(zh ? "已复制 UID" : "UID copied");
                             }
                             case 4 -> {
