@@ -74,6 +74,7 @@ class DownloadPlugin:YHostedPlugin {
         if(!::settings.isInitialized)return emptyList()
         val value=settings.settings.value
         val patch=settings.patch()
+        if(!settings.systemPatchEnabled())return emptyList()
         val targets=value.targets.split(',', ';', ' ', '\t', '\n').map{it.trim()}.filter{it.isNotEmpty()}
         val packages=(targets.map{it.substringBefore(':')}+patch.throttleRules.keys).distinct().take(32)
         if(packages.isEmpty())return emptyList()
@@ -156,6 +157,8 @@ class DownloadPlugin:YHostedPlugin {
         val tabs=YDownloadTab.entries.toList()
         val filter=ui.choices(listOf(word("全部","All"),word("下载中","Downloading"),word("等待","Pending"),word("队列","Queue"),word("已完成","Finished"),word("失败","Error"),word("定时","Scheduled")))
         taskControls.addView(filter)
+        val sort=ui.choices(listOf(word("排序：最新添加","Sort: newest added"),word("排序：最早添加","Sort: oldest added"),word("排序：文件名 A-Z","Sort: name A-Z"),word("排序：文件名 Z-A","Sort: name Z-A")))
+        taskControls.addView(sort)
         val stats=ui.summary("")
         taskControls.addView(stats)
         val list=ui.list()
@@ -169,7 +172,13 @@ class DownloadPlugin:YHostedPlugin {
         }
         fun refresh(){
             val all=repository.items.value
-            shown=all.forTab(tabs[filter.selectedItemPosition.coerceAtLeast(0)],search.text.toString())
+            val filtered=all.forTab(tabs[filter.selectedItemPosition.coerceAtLeast(0)],search.text.toString())
+            shown=when(sort.selectedItemPosition.coerceAtLeast(0)){
+                1->filtered.sortedBy{it.addedAtMillis}
+                2->filtered.sortedBy{it.fileName.lowercase()}
+                3->filtered.sortedByDescending{it.fileName.lowercase()}
+                else->filtered.sortedByDescending{it.addedAtMillis}
+            }
             ui.setRows(list,shown.map{
                 val progress=it.progress?.let{p->" · "+(p*100).toInt()+"%"}?:""
                 val eta=if(it.state==YDownloadState.Downloading&&it.etaSeconds>0)" · ETA "+it.etaSeconds+"s" else ""
@@ -212,12 +221,50 @@ class DownloadPlugin:YHostedPlugin {
             if(targets.isEmpty()){status.text=word("没有可继续的任务","No resumable tasks");return@button}
             action{targets.forEach{engine.start(it.id)}}
         })
+        taskControls.addView(ui.button(word("重试失败任务","Retry failed")){
+            val targets=repository.items.value.filter{it.state==YDownloadState.Failed}
+            if(targets.isEmpty()){status.text=word("没有失败任务","No failed tasks");return@button}
+            action{targets.forEach{engine.start(it.id)}}
+        })
         taskControls.addView(ui.button(word("清理已完成","Clear completed")){
             val targets=repository.items.value.filter{it.state==YDownloadState.Completed}
             if(targets.isEmpty()){status.text=word("没有已完成任务","No completed tasks");return@button}
             ui.dialog(word("清理已完成任务？","Clear completed tasks?"),word("将删除 ","Removes ")+targets.size+word(" 个已完成任务及其文件。"," completed tasks and their files."))
                 .setNegativeButton(android.R.string.cancel,null)
                 .setPositiveButton(android.R.string.ok){_,_->action{targets.forEach{engine.remove(it,true)}}}.show()
+        })
+        taskControls.addView(ui.button(word("清理已完成和已取消","Clear completed and cancelled")){
+            val targets=repository.items.value.filter{it.state==YDownloadState.Completed||it.state==YDownloadState.Cancelled}
+            if(targets.isEmpty()){status.text=word("没有可清理任务","Nothing to clear");return@button}
+            ui.dialog(word("清理已完成和已取消任务？","Clear completed and cancelled tasks?"),word("将删除 ","Removes ")+targets.size+word(" 个任务及其文件。"," tasks and their files."))
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok){_,_->action{targets.forEach{engine.remove(it,true)}}}.show()
+        })
+        taskControls.addView(ui.button(word("从剪贴板 / 文本导入 URL","Import URLs from clipboard / text")){
+            val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val pasted=clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            val input=ui.search(word("每行一个 URL（最多 20 个）","One URL per line (max 20)"))
+            input.setSingleLine(false);input.setMinLines(4);input.setText(pasted)
+            ui.dialog(word("批量导入下载链接","Import download URLs"),"").setView(input)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(word("导入","Import")){_,_->
+                    val urls=input.text.toString().lines().map{it.trim()}.filter{it.isNotEmpty()}.distinct().take(20)
+                    if(urls.isEmpty()){status.text=word("没有有效 URL","No URLs");return@setPositiveButton}
+                    val cfg=settings.settings.value
+                    val backendChoice=cfg.defaultBackend
+                    action{
+                        var added=0
+                        for(address in urls){
+                            val parsed=address.toHttpUrlOrNull()?:continue
+                            if(parsed.username.isNotEmpty()||parsed.password.isNotEmpty())continue
+                            val title=safeName(parsed.pathSegments.lastOrNull()?.ifBlank{null}?:"download")
+                            val id=repository.add(YDownloadRequest(backend=backendChoice,url=address,fileName=title,
+                                destinationTreeUri=cfg.defaultTreeUri,threadCount=cfg.defaultThreadCount),false)
+                            engine.start(id);added++
+                        }
+                        page.post{status.text=word("已导入 ","Imported ")+added+word(" 个任务"," tasks")}
+                    }
+                }.show()
         })
         taskControls.addView(ui.button(word("导出任务列表","Export task list")){
             val all=repository.items.value
@@ -245,14 +292,35 @@ class DownloadPlugin:YHostedPlugin {
         })
         list.setOnItemClickListener{_,_,position,_->
             val item=shown.getOrNull(position)?:return@setOnItemClickListener
-            val labels=listOf(word("启动 / 继续","Start / resume"),word("暂停","Pause"),word("取消任务","Cancel"),word("查看详情","Details"),word("打开文件","Open file"),word("删除任务及文件","Delete task and file"))
+            val labels=listOf(word("启动 / 继续","Start / resume"),word("暂停","Pause"),word("取消任务","Cancel"),word("查看详情","Details"),word("打开文件","Open file"),word("删除任务及文件","Delete task and file"),word("仅删除任务（保留文件）","Delete task only (keep file)"),word("分享文件","Share file"),word("复制下载链接","Copy download URL"),word("打开保存文件夹","Open output folder"),word("重新下载","Download again"))
             val actions=if(item.canEditRequest()) labels+word("编辑请求","Edit request") else labels
             ui.dialog(item.fileName,"").setMessage(null).setItems(actions.toTypedArray()){_,which->
                 when(which){
                     0->if(item.state!=YDownloadState.Completed&&item.state!=YDownloadState.Cancelled)engine.start(item.id)
                     1->action{engine.pause(item.id)}
                     2->action{engine.cancel(item.id)}
-                    6->{
+                    6->ui.dialog(word("仅删除任务？","Delete task only?"),item.fileName).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok){_,_->action{engine.remove(item,false)}}.show()
+                    7->try{
+                        val uri=Uri.parse(requireNotNull(item.outputUri))
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(item.mimeType.ifBlank{"*/*"}).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),word("分享文件","Share file")))
+                    }catch(e:Exception){status.text=word("文件不可分享","File unavailable")}
+                    8->{
+                        val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("YDownload URL",item.url))
+                        status.text=word("已复制下载链接","Download URL copied")
+                    }
+                    9->try{
+                        val uri=Uri.parse(item.destinationTreeUri?:requireNotNull(item.outputUri))
+                        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"vnd.android.document/directory").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    }catch(e:Exception){status.text=word("无法打开保存文件夹","Output folder unavailable")}
+                    10->action{
+                        val id=repository.add(YDownloadRequest(backend=item.backend,url=item.url,fileName=item.fileName,mimeType=item.mimeType,
+                            totalBytes=-1L,supportsRanges=item.supportsRanges,userAgent=item.userAgent,referer=item.referer,cookies=item.cookies,
+                            username=item.username,password=item.password,customHeaders=item.customHeaders,destinationTreeUri=item.destinationTreeUri,
+                            threadCount=item.threadCount,speedLimitBytesPerSecond=item.speedLimitBytesPerSecond),false)
+                        engine.start(id)
+                    }
+                    11->{
                         val editor=ui.page()
                         val read=requestEditor(ui,editor,::word,item)
                         val scroll=ui.scroll(editor)
@@ -294,6 +362,8 @@ class DownloadPlugin:YHostedPlugin {
                             word("速度：","Speed: ")+human(item.speedBytesPerSecond)+"/s · ETA "+eta+"\n"+
                             word("线程：","Threads: ")+item.threadCount+" · "+word("重试：","Retries: ")+item.retryCount+"\n"+
                             word("限速：","Speed limit: ")+(if(item.speedLimitBytesPerSecond>0)human(item.speedLimitBytesPerSecond)+"/s" else word("不限","unlimited"))+"\n"+
+                            word("定时开始：","Scheduled: ")+(item.scheduledAtMillis?.let{java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.US).format(java.util.Date(it))}?:"—")+"\n"+
+                            word("自定义请求头：","Custom headers: ")+(if(item.customHeaders.isEmpty())"—" else item.customHeaders.entries.joinToString("; "){it.key})+"\n"+
                             word("URL：","URL: ")+item.url+"\n"+
                             word("保存位置：","Output: ")+(item.outputUri?:"—")+"\n"+
                             "SHA-256: "+(item.sha256?:"—")+"\n"+
@@ -377,10 +447,11 @@ class DownloadPlugin:YHostedPlugin {
         val resume=ui.switchControl(word("网络恢复后继续","Resume after network returns"),c.autoResumeNetwork)
         val retry=ui.switchControl(word("自动重试","Automatic retry"),c.autoRetry)
         val hash=ui.switchControl(word("计算 SHA-256","Calculate SHA-256"),c.calculateSha256)
+        val notifications=ui.switchControl(word("任务通知","Task notifications"),c.notificationsEnabled)
         val parallel=ui.search(word("并行任务 1–8","Concurrent tasks 1–8"));parallel.setText(c.maxConcurrentDownloads.toString())
         val globalspeed=ui.search(word("全局限速 KiB/s","Global speed KiB/s"));globalspeed.setText((c.globalSpeedLimitBytesPerSecond/1024).toString())
         val counters=ui.search(word("最大重试 0–10","Retry limit 0–10"));counters.setText(c.maxRetries.toString())
-        listOf(wifi,resume,retry,hash,parallel,globalspeed,counters).forEach{prefs.addView(it)}
+        listOf(wifi,resume,retry,hash,notifications,parallel,globalspeed,counters).forEach{prefs.addView(it)}
         val patch=settings.patch()
         val targetApps=ui.search(word("目标应用包名（逗号分隔，启用系统下载请求策略）","Target packages for DownloadManager policy (comma-separated)"))
         targetApps.setText(c.targets)
@@ -389,9 +460,11 @@ class DownloadPlugin:YHostedPlugin {
         val allowMetered=ui.switchControl(word("允许流量网络","Allow metered networks"),patch.allowMetered)
         val allowRoaming=ui.switchControl(word("允许漫游网络","Allow roaming networks"),patch.allowRoaming)
         val notifyCompleted=ui.switchControl(word("完成时通知","Notify on completion"),patch.forceCompletionNotification)
+        val systemPatch=ui.switchControl(word("启用系统下载请求策略","Enable system DownloadManager policy"),settings.systemPatchEnabled())
         val requireCharging=ui.switchControl(word("仅充电时下载","Require charging"),patch.requireCharging)
         val requireIdle=ui.switchControl(word("仅空闲时下载","Require device idle"),patch.requireDeviceIdle)
         prefs.addView(ui.label(word("系统 DownloadManager 请求策略（目标应用）","System DownloadManager request policy (target apps)")))
+        prefs.addView(systemPatch)
         prefs.addView(ui.summary(word("保存后对目标应用进程中的 DownloadManager.enqueue 生效：仅收紧请求策略，失败保持系统原行为；超过按应用每分钟配额时收紧网络策略延迟下载，不吞掉调用。","Applied to DownloadManager.enqueue inside target app processes after saving: only tightens request policy and fails open; exceeding a per-app per-minute quota tightens network policy to defer the download without swallowing the call.")))
         listOf(targetApps,throttleApps,allowMetered,allowRoaming,notifyCompleted,requireCharging,requireIdle).forEach{prefs.addView(it)}
         prefs.addView(ui.button(word("选择下载目录","Select download folder")){
@@ -428,10 +501,10 @@ class DownloadPlugin:YHostedPlugin {
             if((targets.split(',',';',' ','\t','\n').map{it.trim().substringBefore(':')}.filter{it.isNotEmpty()}.distinct().size+throttleRules.size)>32){
                 status.text=word("目标应用总数不能超过 32","Too many target packages (max 32)");return@button
             }
-            val changes=mapOf("wifi" to wifi.isChecked,"resume" to resume.isChecked,"retry" to retry.isChecked,"sha256" to hash.isChecked,"concurrent" to p,"retries" to r,"speed" to s*1024,
+            val changes=mapOf("wifi" to wifi.isChecked,"resume" to resume.isChecked,"retry" to retry.isChecked,"sha256" to hash.isChecked,"notifications" to notifications.isChecked,"concurrent" to p,"retries" to r,"speed" to s*1024,
                 "backend" to (if(defaultBackend.selectedItemPosition==0)"System" else "Private"),"threads" to dt,"ua" to ua,
                 "metered" to allowMetered.isChecked,"roaming" to allowRoaming.isChecked,"charging" to requireCharging.isChecked,
-                "idle" to requireIdle.isChecked,"notifyCompleted" to notifyCompleted.isChecked,"targets" to targets,
+                "idle" to requireIdle.isChecked,"notifyCompleted" to notifyCompleted.isChecked,"systemPatch" to systemPatch.isChecked,"targets" to targets,
                 "throttlePackages" to throttleRaw)
             action{
                 settings.save(changes)

@@ -81,6 +81,27 @@ public final class FloatPlugin implements YHostedPlugin {
         schema.put("previewYBasis", 4000);
         schema.put("previewEdge", 1);
         schema.put("ocrHistory", "");
+        schema.put("gestureTap", "none");
+        schema.put("gestureDoubleTap", "none");
+        schema.put("gestureLongPress", "none");
+        schema.put("gestureSwipeLeft", "none");
+        schema.put("gestureSwipeRight", "none");
+        schema.put("gestureSwipeUp", "none");
+        schema.put("gestureSwipeDown", "none");
+        schema.put("gestureSwipeDistance", "80");
+        schema.put("gestureVibrate", false);
+        schema.put("gestureFollowTrack", true);
+        schema.put("gestureSnapEdge", true);
+        schema.put("gestureDoubleEdge", false);
+        schema.put("gestureLockScreen", false);
+        schema.put("gestureIme", true);
+        schema.put("gestureFastMove", false);
+        schema.put("customMenuActions", "[]");
+        schema.put("ocrShowText", true);
+        schema.put("ocrShowImage", true);
+        schema.put("ocrCollapse", false);
+        schema.put("circleBorderColor", "#FF2196F3");
+        schema.put("circleBorderWidth", "2");
         config = services.config("yfloat", schema);
         lastOcrText = latestHistoryText();
         worker = new YTaskScope("yfloat", 1, 8);
@@ -268,6 +289,65 @@ public final class FloatPlugin implements YHostedPlugin {
         return text.length() > 160 ? text.substring(0, 160) + "…" : text;
     }
 
+    private void executeCustomAction(Context context, JSONObject action, android.widget.TextView status, boolean zh) {
+        String type = action.optString("type", "view_text");
+        String value = action.optString("value", "");
+        try {
+            Intent intent = null;
+            switch (type) {
+                case "launch" -> {
+                    intent = context.getPackageManager().getLaunchIntentForPackage(value);
+                    if (intent == null) { status.setText(zh ? "无法启动应用" : "Cannot launch app"); return; }
+                }
+                case "view_web" -> intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value.startsWith("http") ? value : "https://" + value));
+                case "web_search" -> intent = new Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, value);
+                case "dial" -> intent = new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(value)));
+                case "sms" -> intent = new Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:" + android.net.Uri.encode(value)));
+                case "email" -> intent = new Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:" + android.net.Uri.encode(value)));
+                case "map" -> intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value.startsWith("geo:") ? value : "geo:0,0?q=" + android.net.Uri.encode(value)));
+                case "send_text" -> intent = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, value);
+                case "translate" -> intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://translate.google.com/?text=" + android.net.Uri.encode(value)));
+                case "view_text" -> {
+                    uiDialogText(context, action.optString("label", "YFloat"), value, status, zh);
+                    return;
+                }
+                default -> { status.setText(zh ? "未知动作类型" : "Unknown action type"); return; }
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            status.setText((zh ? "已执行：" : "Ran: ") + action.optString("label", type));
+        } catch (Exception error) {
+            status.setText(zh ? "动作执行失败" : "Action failed");
+        }
+    }
+
+    private static void uiDialogText(Context context, String title, String text, android.widget.TextView status, boolean zh) {
+        var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFloat", text));
+        status.setText(zh ? "文本已复制到剪贴板" : "Text copied to clipboard");
+    }
+
+    private JSONArray customActions() {
+        try { return new JSONArray(config.snapshot().values().text("customMenuActions", "[]")); }
+        catch (Exception error) { return new JSONArray(); }
+    }
+
+    private void saveCustomActions(View page, JSONArray actions, android.widget.TextView status, boolean zh) {
+        String raw = actions.toString();
+        if (raw.length() > 16384) { status.setText(zh ? "自定义动作过多" : "Too many custom actions"); return; }
+        try {
+            worker.submit(() -> {
+                try {
+                    var current = config.refresh();
+                    config.patch(current.revision(), Map.of("customMenuActions", raw));
+                    note(zh ? "保存自定义菜单动作" : "Saved custom menu actions");
+                    page.post(() -> status.setText(zh ? "自定义动作已保存" : "Custom actions saved"));
+                } catch (Exception error) { page.post(() -> status.setText(zh ? "保存失败" : "Save failed")); }
+                return null;
+            });
+        } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+    }
+
     @Override
     public View createPage(Context context) {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
@@ -353,6 +433,113 @@ public final class FloatPlugin implements YHostedPlugin {
         previewCard.addView(ui.label(zh ? "垂直位置" : "Vertical position"));
         previewCard.addView(yPicker);
 
+        var gestureCard = ui.card(overlayPage);
+        gestureCard.addView(ui.label(zh ? "手势动作映射" : "Gesture action mapping"));
+        gestureCard.addView(ui.summary(zh
+            ? "配置悬浮按钮的点击、双击、长按与滑动动作；这些动作由宿主无障碍/悬浮服务读取，托管插件只保存映射与参数。"
+            : "Configure tap, double-tap, long-press and swipe actions for the floating button; the host accessibility/overlay service reads these mappings, while the hosted plugin stores mappings and parameters."));
+        var gestureActionValues = List.of("none", "back", "home", "recents", "notifications", "quick_settings", "power", "screenshot", "ocr", "lock_screen");
+        var gestureActionLabels = zh
+            ? List.of("无动作", "返回", "主页", "最近任务", "通知栏", "快捷设置", "电源菜单", "截图", "OCR", "锁屏")
+            : List.of("None", "Back", "Home", "Recents", "Notifications", "Quick settings", "Power menu", "Screenshot", "OCR", "Lock screen");
+        String[] gestureKeys = {"gestureTap", "gestureDoubleTap", "gestureLongPress", "gestureSwipeLeft", "gestureSwipeRight", "gestureSwipeUp", "gestureSwipeDown"};
+        String[] gestureTitles = zh
+            ? new String[]{"单击", "双击", "长按", "左滑", "右滑", "上滑", "下滑"}
+            : new String[]{"Tap", "Double tap", "Long press", "Swipe left", "Swipe right", "Swipe up", "Swipe down"};
+        var gesturePickers = new LinkedHashMap<String, android.widget.Spinner>();
+        for (int i = 0; i < gestureKeys.length; i++) {
+            gestureCard.addView(ui.label(gestureTitles[i]));
+            var picker = ui.choices(gestureActionLabels);
+            picker.setSelection(Math.max(0, gestureActionValues.indexOf(values.text(gestureKeys[i], "none"))));
+            gestureCard.addView(picker);
+            gesturePickers.put(gestureKeys[i], picker);
+        }
+        var swipeDistance = ui.search(zh ? "滑动触发距离 dp（20–300）" : "Swipe distance dp (20-300)");
+        swipeDistance.setText(values.text("gestureSwipeDistance", "80"));
+        gestureCard.addView(swipeDistance);
+        var gestureVibrate = ui.switchControl(zh ? "手势振动反馈" : "Gesture vibration", values.flag("gestureVibrate", false));
+        var gestureFollowTrack = ui.switchControl(zh ? "跟随手指拖动" : "Follow finger tracking", values.flag("gestureFollowTrack", true));
+        var gestureSnapEdge = ui.switchControl(zh ? "松手吸附边缘" : "Snap to edge", values.flag("gestureSnapEdge", true));
+        var gestureDoubleEdge = ui.switchControl(zh ? "双侧边缘条" : "Both edge strips", values.flag("gestureDoubleEdge", false));
+        var gestureLockScreen = ui.switchControl(zh ? "锁屏时隐藏" : "Hide on lock screen", values.flag("gestureLockScreen", false));
+        var gestureIme = ui.switchControl(zh ? "输入法弹出时避让" : "Avoid keyboard (IME)", values.flag("gestureIme", true));
+        var gestureFastMove = ui.switchControl(zh ? "快速移动模式" : "Fast move mode", values.flag("gestureFastMove", false));
+        for (var control : List.of(gestureVibrate, gestureFollowTrack, gestureSnapEdge, gestureDoubleEdge, gestureLockScreen, gestureIme, gestureFastMove)) gestureCard.addView(control);
+
+        var customCard = ui.card(overlayPage);
+        customCard.addView(ui.label(zh ? "自定义文本菜单动作" : "Custom text menu actions"));
+        customCard.addView(ui.summary(zh
+            ? "添加常用动作后，可在 OCR 结果或悬浮文本菜单中执行：启动应用、打开网址、搜索、拨号、短信、邮件、地图、翻译、发送文本或查看文本。"
+            : "Add actions executable from OCR results or the floating text menu: launch app, open URL, search, dial, SMS, email, map, translate, send text or view text."));
+        var customList = ui.list();
+        customCard.addView(customList);
+        var customRows = new ArrayList<JSONObject>();
+        Runnable renderCustom = () -> {
+            customRows.clear();
+            var array = customActions();
+            var labels = new ArrayList<String>();
+            for (int i = 0; i < array.length(); i++) {
+                var item = array.optJSONObject(i);
+                if (item == null) continue;
+                customRows.add(item);
+                labels.add(item.optString("label", item.optString("type")) + "\n" + item.optString("type") + " · " + item.optString("value"));
+            }
+            ui.setRows(customList, labels.isEmpty() ? List.of(zh ? "（暂无自定义动作）" : "(no custom actions)") : labels);
+        };
+        renderCustom.run();
+        customCard.addView(ui.button(zh ? "添加自定义动作" : "Add custom action", () -> {
+            var editor = ui.page();
+            var typeValues = List.of("launch", "view_web", "web_search", "dial", "sms", "email", "map", "translate", "send_text", "view_text");
+            var typePicker = ui.choices(typeValues);
+            editor.addView(ui.label(zh ? "动作类型" : "Action type"));
+            editor.addView(typePicker);
+            var labelInput = ui.search(zh ? "显示名称" : "Label");
+            var valueInput = ui.search(zh ? "参数（包名 / 网址 / 文本等）" : "Value (package / URL / text...)");
+            editor.addView(ui.label(zh ? "显示名称" : "Label"));
+            editor.addView(labelInput);
+            editor.addView(ui.label(zh ? "参数" : "Value"));
+            editor.addView(valueInput);
+            ui.dialog(zh ? "添加自定义动作" : "Add custom action", "").setView(ui.scroll(editor))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    String type = typeValues.get(Math.max(0, typePicker.getSelectedItemPosition()));
+                    String label = labelInput.getText().toString().trim();
+                    String value = valueInput.getText().toString().trim();
+                    if (label.isEmpty() || value.isEmpty() || label.length() > 64 || value.length() > 2048) {
+                        status.setText(zh ? "动作名称或参数无效" : "Invalid action label or value"); return;
+                    }
+                    try {
+                        var array = customActions();
+                        array.put(new JSONObject().put("type", type).put("label", label).put("value", value));
+                        saveCustomActions(page, array, status, zh);
+                        renderCustom.run();
+                    } catch (Exception error) { status.setText(zh ? "添加失败" : "Add failed"); }
+                }).show();
+        }));
+        customList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= customRows.size()) return;
+            executeCustomAction(context, customRows.get(position), status, zh);
+        });
+        customList.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= customRows.size()) return false;
+            var target = customRows.get(position);
+            ui.dialog(zh ? "删除自定义动作" : "Delete custom action", target.optString("label", ""))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    try {
+                        var old = customActions();
+                        var updated = new JSONArray();
+                        for (int i = 0; i < old.length(); i++) {
+                            var item = old.optJSONObject(i);
+                            if (item != null && !(item.optString("type").equals(target.optString("type")) && item.optString("label").equals(target.optString("label")) && item.optString("value").equals(target.optString("value")))) updated.put(item);
+                        }
+                        saveCustomActions(page, updated, status, zh);
+                        renderCustom.run();
+                    } catch (Exception ignored) {}
+                }).show();
+            return true;
+        });
+
         var actions = ui.card(overlayPage);
         actions.addView(ui.button(zh ? "切换悬浮窗测试预览" : "Toggle overlay test preview", () -> {
             synchronized (FloatPlugin.this) {
@@ -394,6 +581,18 @@ public final class FloatPlugin implements YHostedPlugin {
             changes.put("previewAlpha", alphaValues.get(Math.max(0, alphaPicker.getSelectedItemPosition())));
             changes.put("previewEdge", edgeValues.get(Math.max(0, edgePicker.getSelectedItemPosition())));
             changes.put("previewYBasis", yValues.get(Math.max(0, yPicker.getSelectedItemPosition())));
+            int distance = 80;
+            try { distance = Integer.parseInt(swipeDistance.getText().toString().trim()); } catch (Exception ignored) {}
+            if (distance < 20 || distance > 300) { status.setText(zh ? "滑动距离需在 20–300 dp" : "Swipe distance must be 20-300 dp"); return; }
+            changes.put("gestureSwipeDistance", Integer.toString(distance));
+            for (var entry : gesturePickers.entrySet()) changes.put(entry.getKey(), gestureActionValues.get(Math.max(0, entry.getValue().getSelectedItemPosition())));
+            changes.put("gestureVibrate", gestureVibrate.isChecked());
+            changes.put("gestureFollowTrack", gestureFollowTrack.isChecked());
+            changes.put("gestureSnapEdge", gestureSnapEdge.isChecked());
+            changes.put("gestureDoubleEdge", gestureDoubleEdge.isChecked());
+            changes.put("gestureLockScreen", gestureLockScreen.isChecked());
+            changes.put("gestureIme", gestureIme.isChecked());
+            changes.put("gestureFastMove", gestureFastMove.isChecked());
             try {
                 worker.submit(() -> {
                     try {
@@ -505,6 +704,44 @@ public final class FloatPlugin implements YHostedPlugin {
                     } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
                 }).show()));
 
+        var displayCard = ui.card(ocrPage);
+        displayCard.addView(ui.label(zh ? "OCR / 圈选显示设置" : "OCR / circle selection display"));
+        var ocrShowText = ui.switchControl(zh ? "显示识别文本" : "Show recognized text", values.flag("ocrShowText", true));
+        var ocrShowImage = ui.switchControl(zh ? "显示选区图片" : "Show selection image", values.flag("ocrShowImage", true));
+        var ocrCollapse = ui.switchControl(zh ? "默认折叠结果" : "Collapse results by default", values.flag("ocrCollapse", false));
+        var circleColor = ui.search(zh ? "圈选边框颜色 #AARRGGBB" : "Circle border color #AARRGGBB");
+        circleColor.setText(values.text("circleBorderColor", "#FF2196F3"));
+        var circleWidth = ui.search(zh ? "圈选边框宽度 1–8 dp" : "Circle border width 1-8 dp");
+        circleWidth.setText(values.text("circleBorderWidth", "2"));
+        for (var control : List.of(ocrShowText, ocrShowImage, ocrCollapse, circleColor, circleWidth)) displayCard.addView(control);
+        displayCard.addView(ui.button(zh ? "保存 OCR 显示设置" : "Save OCR display settings", () -> {
+            String color = circleColor.getText().toString().trim();
+            int width;
+            try { width = Integer.parseInt(circleWidth.getText().toString().trim()); } catch (Exception error) { width = -1; }
+            if (!color.matches("#[0-9A-Fa-f]{8}") || width < 1 || width > 8) {
+                status.setText(zh ? "颜色需为 #AARRGGBB，宽度 1–8" : "Color must be #AARRGGBB and width 1-8"); return;
+            }
+            final int borderWidth = width;
+            Map<String, Object> changes = new LinkedHashMap<>();
+            changes.put("ocrShowText", ocrShowText.isChecked());
+            changes.put("ocrShowImage", ocrShowImage.isChecked());
+            changes.put("ocrCollapse", ocrCollapse.isChecked());
+            changes.put("circleBorderColor", color.toUpperCase(Locale.ROOT));
+            changes.put("circleBorderWidth", Integer.toString(borderWidth));
+            try {
+                worker.submit(() -> {
+                    try {
+                        var current = config.refresh();
+                        if (config.patch(current.revision(), changes) == YConfigStore.Result.STALE) throw new IllegalStateException("settings busy");
+                        services.events().publish("yfloat", YHostedTargetContext.REFRESH_TOPIC, "changed");
+                        note(zh ? "保存 OCR 显示设置" : "Saved OCR display settings");
+                        page.post(() -> status.setText(zh ? "OCR 显示设置已保存" : "OCR display settings saved"));
+                    } catch (Exception error) { page.post(() -> status.setText(zh ? "保存失败" : "Save failed")); }
+                    return null;
+                });
+            } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
+
         var hostCard = ui.card(ocrPage);
         hostCard.addView(ui.label(zh ? "YPlugs 宿主 OCR 引擎" : "YPlugs host OCR engine"));
         var hostStatus = ui.summary(zh ? "OCR 识别引擎由 YPlugs 宿主提供" : "OCR engine is provided by the YPlugs host");
@@ -584,6 +821,14 @@ public final class FloatPlugin implements YHostedPlugin {
         logCard.addView(logSummary);
         logCard.addView(ui.button(zh ? "刷新操作记录" : "Refresh operations", renderLog));
         logCard.addView(ui.button(zh ? "清空操作记录" : "Clear operations", () -> { recent.clear(); renderLog.run(); }));
+        logCard.addView(ui.button(zh ? "导出诊断日志" : "Export diagnostics log", () -> {
+            var out = new StringBuilder();
+            out.append("YFloat diagnostics\n");
+            try { out.append("config=").append(new JSONObject(config.snapshot().values().snapshot()).toString(2)).append("\n"); } catch (Exception ignored) {}
+            out.append("recent=\n");
+            synchronized (recent) { for (String line : recent) out.append(line).append('\n'); }
+            exportText(context, ui, page, status, out.toString(), zh);
+        }));
 
         page.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View v) {}

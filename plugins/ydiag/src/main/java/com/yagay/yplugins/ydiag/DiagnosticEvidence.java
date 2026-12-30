@@ -15,7 +15,8 @@ final class DiagnosticEvidence {
 
     static Map<String, String> collect(YHostedServices services, List<String> targets, boolean rootAvailable,
                                        boolean process, boolean exitInfo, boolean anr, boolean tombstone,
-                                       boolean memory, boolean selinux, boolean kernel, boolean lsposed) {
+                                       boolean memory, boolean selinux, boolean kernel, boolean lsposed,
+                                       boolean binder, boolean perfetto, boolean rootModule, boolean lsposedLog, boolean nativeCrash) {
         Map<String, String> out = new LinkedHashMap<>();
         if (!rootAvailable) return out;
         int[] total = {0};
@@ -53,6 +54,36 @@ final class DiagnosticEvidence {
         }
         if (selinux) {
             append(out, total, "selinux-denials", run(services, "dmesg 2>&1 | grep -i 'avc: denied' | tail -n 800", 15));
+        }
+        if (binder) {
+            append(out, total, "binder-state", run(services, "dumpsys binder_calls_stats 2>/dev/null | head -n 400 || dumpsys activity processes 2>/dev/null | head -n 300", 15));
+        }
+        if (rootModule) {
+            append(out, total, "root-modules", run(services,
+                "echo '=== modules ==='; ls -la /data/adb/modules 2>/dev/null; find /data/adb/modules -maxdepth 3 -type f -name '*.log' 2>/dev/null | head -n 40 | while IFS= read -r f; do echo; echo \"=== $f ===\"; tail -n 120 \"$f\"; done", 20));
+        }
+        if (lsposedLog) {
+            append(out, total, "lsposed-log", run(services,
+                "echo '=== LSPosed logs ==='; ls -lt /data/adb/lspd/log 2>/dev/null | head -n 20; for f in /data/adb/lspd/log/*.log; do [ -f \"$f\" ] || continue; echo; echo \"=== $f ===\"; tail -n 400 \"$f\"; done", 20));
+        }
+        if (nativeCrash) {
+            String command = "echo '=== native tombstones ==='; ls -lt /data/tombstones 2>/dev/null | head -n 20; "
+                + (pattern.isEmpty() ? "" : "for f in /data/tombstones/tombstone_*; do [ -f \"$f\" ] || continue; grep -Eq '" + pattern + "' \"$f\" 2>/dev/null && { echo; echo \"=== $f ===\"; grep -E 'signal|Cmdline|pid:|backtrace|#[0-9]+' \"$f\" | head -n 220; }; done");
+            append(out, total, "native-tombstones", run(services, command, 25));
+        }
+        if (perfetto) {
+            String perfettoResult = "perfetto capture unavailable";
+            try {
+                var response = HostCapabilityClient.call(services, "ydiag", "diag.perfetto",
+                    new org.json.JSONObject().put("action", "capture").put("seconds", 8));
+                perfettoResult = response.optBoolean("ok")
+                    ? ("perfetto status=" + response.optString("status") + "\nbytes=" + response.optLong("traceBytes", 0L)
+                        + "\npath=" + response.optString("tracePath") + "\n" + response.optString("output", ""))
+                    : ("perfetto failed: " + response.optString("status") + " " + response.optString("reason"));
+            } catch (Exception error) {
+                perfettoResult = "perfetto failed: " + error.getClass().getSimpleName();
+            }
+            append(out, total, "perfetto", perfettoResult);
         }
         return out;
     }

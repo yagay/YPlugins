@@ -52,16 +52,16 @@ class YDownloadSettingsRepository(private val store:YConfigStore) {
     companion object {
         fun schema():Map<String,Any> = mapOf("backend" to "System","tree" to "","concurrent" to 3,
             "threads" to 4,"speed" to 0L,"wifi" to false,"resume" to true,"retry" to true,
-            "retries" to 2,"sha256" to false,"metered" to true,"roaming" to true,
+            "retries" to 2,"sha256" to false,"notifications" to true,"metered" to true,"roaming" to true,
             "charging" to false,"idle" to false,"notifyCompleted" to false,"ua" to "","targets" to "",
-            "throttlePackages" to "")
+            "throttlePackages" to "","systemPatch" to false)
     }
     private fun read():YDownloadSettings {
         val v=store.snapshot().values()
         return YDownloadSettings(YDownloadBackend.valueOf(v.text("backend","System")),v.text("tree","").ifBlank{null},
             v.integer("concurrent",3).coerceIn(1,8),v.integer("threads",4).coerceIn(1,16),
             v.longValue("speed",0L).coerceAtLeast(0L),v.flag("wifi",false),v.flag("resume",true),
-            v.flag("retry",true),v.integer("retries",2).coerceIn(0,10),v.flag("sha256",false),true,v.text("ua",""),
+            v.flag("retry",true),v.integer("retries",2).coerceIn(0,10),v.flag("sha256",false),v.flag("notifications",true),v.text("ua",""),
             v.text("targets",""),v.text("throttlePackages",""))
     }
     val settings=MutableStateFlow(read())
@@ -70,6 +70,7 @@ class YDownloadSettingsRepository(private val store:YConfigStore) {
         check(store.patch(snapshot.revision(),changes)!=YConfigStore.Result.STALE)
         settings.value=read()
     }
+    fun systemPatchEnabled():Boolean = store.snapshot().values().flag("systemPatch",false)
     fun patch():YDownloadSystemPatchSettings{
         val v=store.snapshot().values()
         return YDownloadSystemPatchSettings(v.flag("metered",true)&&!v.flag("wifi",false),

@@ -1,8 +1,8 @@
 {
   "id": "ypower",
   "name": "YPower",
-  "version": "2.0.4",
-  "versionCode": 20004,
+  "version": "2.0.5",
+  "versionCode": 20005,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ypower.PowerPlugin",
@@ -15,6 +15,11 @@
     {
       "id": "root",
       "purpose": "Apply user-requested app enhancement commands for a selected package",
+      "required": false
+    },
+    {
+      "id": "documents",
+      "purpose": "Export diagnostics reports to a user-selected folder",
       "required": false
     }
   ]

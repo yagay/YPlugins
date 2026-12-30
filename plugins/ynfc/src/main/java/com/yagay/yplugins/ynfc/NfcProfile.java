@@ -10,6 +10,20 @@ public final class NfcProfile {
 
     private NfcProfile() {}
 
+    public static NfcCard decode(String raw) {
+        if (raw == null || raw.isBlank()) throw new IllegalArgumentException("Empty profile");
+        if (raw.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) throw new IllegalArgumentException("Profile exceeds 4096 bytes");
+        try {
+            JSONObject object = new JSONObject(raw);
+            String type = object.optString("type", "NFC_A");
+            if (!type.isEmpty() && !"NFC_A".equalsIgnoreCase(type)) throw new IllegalArgumentException("Unsupported profile type");
+            return new NfcCard(object.optString("name", "NFC-A"), object.optString("uid", ""),
+                    object.optString("sak", NfcCard.DEFAULT_SAK), object.optString("atqa", NfcCard.DEFAULT_ATQA));
+        } catch (org.json.JSONException error) {
+            throw new IllegalArgumentException("Invalid profile JSON");
+        }
+    }
+
     public static String encode(NfcCard card) {
         if (card == null) throw new IllegalArgumentException("Missing card");
         try {

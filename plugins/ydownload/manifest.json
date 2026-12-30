@@ -1,8 +1,8 @@
 {
   "id": "ydownload",
   "name": "YDownload",
-  "version": "2.0.3",
-  "versionCode": 20003,
+  "version": "2.0.4",
+  "versionCode": 20004,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ydownload.DownloadPlugin",

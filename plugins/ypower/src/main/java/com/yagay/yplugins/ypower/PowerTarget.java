@@ -47,6 +47,8 @@ public final class PowerTarget implements YHostedTargetPlugin {
         installPropertyTrace(context);
         installIdentitySimulation(context);
         installPermissionSimulation(context);
+        installPermissionTrace(context);
+        installNativeLoadTrace(context);
         context.event("power_ready");
     }
 
@@ -176,6 +178,50 @@ public final class PowerTarget implements YHostedTargetPlugin {
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
                 context.event("hook_skipped");
             }
+        }
+    }
+
+    /** Opt-in permission check observation (YSuite permission trace provider). */
+    private void installPermissionTrace(YHostedTargetContext context) {
+        if (!enabled(context, "tracePermissions", false) && !enabled(context, "traceSecurityApis", false)) return;
+        try {
+            context.hook(Context.class.getDeclaredMethod("checkPermission", String.class, int.class, int.class), 0, call -> {
+                Object result = call.proceed();
+                if (enabled(context, "tracePermissions", false)) context.event("perm_probe");
+                return result;
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            context.event("hook_skipped");
+        }
+        try {
+            context.hook(Context.class.getDeclaredMethod("checkSelfPermission", String.class), 0, call -> {
+                Object result = call.proceed();
+                if (enabled(context, "tracePermissions", false)) context.event("perm_probe");
+                return result;
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            context.event("hook_skipped");
+        }
+    }
+
+    /** Opt-in native library load observation (System.loadLibrary / System.load). */
+    private void installNativeLoadTrace(YHostedTargetContext context) {
+        if (!enabled(context, "traceNative", false) && !enabled(context, "traceSecurityApis", false)) return;
+        try {
+            context.hook(System.class.getDeclaredMethod("loadLibrary", String.class), 0, call -> {
+                if (enabled(context, "traceNative", false) || enabled(context, "traceSecurityApis", false)) context.event("native_load");
+                return call.proceed();
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            context.event("hook_skipped");
+        }
+        try {
+            context.hook(System.class.getDeclaredMethod("load", String.class), 0, call -> {
+                if (enabled(context, "traceNative", false) || enabled(context, "traceSecurityApis", false)) context.event("native_load");
+                return call.proceed();
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            context.event("hook_skipped");
         }
     }
 

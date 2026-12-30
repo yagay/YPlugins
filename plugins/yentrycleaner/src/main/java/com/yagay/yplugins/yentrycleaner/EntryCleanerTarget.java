@@ -45,7 +45,7 @@ public final class EntryCleanerTarget implements YHostedTargetPlugin {
             guardInstalled = ComponentStateGuard.install(context, config);
         }
         EntryFilterPolicy.Rule rule = rule(context);
-        if ("all".equals(rule.mode) && rule.hidden.isEmpty()) {
+        if ("all".equals(rule.mode) && rule.hidden.isEmpty() && context.config().getOrDefault("context.rules", "").isBlank()) {
             context.event(guardInstalled > 0 ? "entry_state_guard_ready" : "entry_cleaner_ready");
             return;
         }
@@ -88,6 +88,39 @@ public final class EntryCleanerTarget implements YHostedTargetPlugin {
         return false;
     }
 
+    private static EntryFilterPolicy.Rule ruleFor(YHostedTargetContext context, String kind, Intent intent) {
+        EntryFilterPolicy.Rule base = rule(context);
+        String raw = context.config().getOrDefault("context.rules", "");
+        if (raw.isBlank()) return base;
+        String host = intent.getData() != null ? intent.getData().getHost() : null;
+        String mime = intent.getType() != null ? intent.getType().split(";", 2)[0].trim() : null;
+        String path = intent.getData() != null ? intent.getData().getPath() : null;
+        for (String line : raw.split("\n")) {
+            String[] parts = line.trim().split("\\|", 4);
+            if (parts.length < 4) continue;
+            String ruleKind = parts[0].trim();
+            if (!kind.equals(ruleKind)) continue;
+            String match = parts[1].trim();
+            if (match.isEmpty()) continue;
+            boolean hit = false;
+            if ("browser".equals(kind) && host != null) {
+                hit = host.equalsIgnoreCase(match) || host.toLowerCase(java.util.Locale.ROOT).endsWith("." + match.toLowerCase(java.util.Locale.ROOT));
+            } else if (mime != null && mime.equalsIgnoreCase(match)) {
+                hit = true;
+            } else if (path != null && match.startsWith(".") && path.toLowerCase(java.util.Locale.ROOT).endsWith(match.toLowerCase(java.util.Locale.ROOT))) {
+                hit = true;
+            }
+            if (!hit) continue;
+            String mode = parts[2].trim();
+            if (!mode.equals("hide") && !mode.equals("only") && !mode.equals("all")) continue;
+            List<String> packages = splitList(parts[3]);
+            Map<String, List<String>> selected = new HashMap<>(base.selected);
+            selected.put(kind, packages);
+            return new EntryFilterPolicy.Rule(mode, base.hidden, selected);
+        }
+        return base;
+    }
+
     private static EntryFilterPolicy.Rule rule(YHostedTargetContext context) {
         Map<String, String> config = context.config();
         String mode = config.getOrDefault("mode", "hide");
@@ -128,7 +161,7 @@ public final class EntryCleanerTarget implements YHostedTargetPlugin {
         if (items == null || items.isEmpty()) return original;
         List<String> packages = new ArrayList<>(items.size());
         for (Object item : items) packages.add(packageOf(item));
-        EntryFilterPolicy.Rule rule = rule(context);
+        EntryFilterPolicy.Rule rule = ruleFor(context, kind, effective);
         List<Integer> keep = EntryFilterPolicy.apply(packages, kind, rule);
         boolean unchanged = keep.size() == items.size();
         if (unchanged) {

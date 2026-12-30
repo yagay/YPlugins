@@ -261,6 +261,96 @@ public final class NfcPlugin implements YHostedPlugin {
             });
         };
 
+        cardsCard.addView(ui.button(zh ? "导入卡片 JSON" : "Import cards JSON", () -> {
+            var input = ui.search(zh ? "粘贴 NFC-A 配置或卡片数组 JSON" : "Paste NFC-A profile or cards array JSON");
+            input.setSingleLine(false);
+            input.setMinLines(4);
+            ui.dialog(zh ? "导入门禁卡 JSON" : "Import access cards JSON", "").setView(input)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(zh ? "导入" : "Import", (d, w) -> {
+                    try {
+                        String raw = input.getText().toString().trim();
+                        if (raw.length() > 32_768) throw new IllegalArgumentException("JSON too large");
+                        var incoming = new ArrayList<NfcCard>();
+                        if (raw.startsWith("[")) {
+                            var array = new org.json.JSONArray(raw);
+                            for (int i = 0; i < array.length() && incoming.size() < NfcCardStore.MAX_CARDS; i++) {
+                                var obj = array.optJSONObject(i);
+                                if (obj != null) incoming.add(NfcProfile.decode(obj.toString()));
+                            }
+                        } else {
+                            var obj = new org.json.JSONObject(raw);
+                            if (obj.has("cards")) {
+                                var array = obj.optJSONArray("cards");
+                                if (array != null) for (int i = 0; i < array.length() && incoming.size() < NfcCardStore.MAX_CARDS; i++) {
+                                    var entry = array.optJSONObject(i);
+                                    if (entry != null) incoming.add(NfcProfile.decode(entry.toString()));
+                                }
+                            } else incoming.add(NfcProfile.decode(raw));
+                        }
+                        if (incoming.isEmpty()) throw new IllegalArgumentException("No cards");
+                        List<NfcCard> merged = new ArrayList<>(cards);
+                        for (NfcCard importedCard : incoming) merged = NfcCardStore.upsert(merged, importedCard);
+                        cards.clear();
+                        cards.addAll(merged);
+                        patchConfig.accept(new LinkedHashMap<>(Map.of("cards", NfcCardStore.serialize(cards))), () -> {
+                            note((zh ? "导入门禁卡 " : "Imported cards ") + incoming.size());
+                            status.setText((zh ? "已导入 " : "Imported ") + incoming.size() + (zh ? " 张门禁卡" : " card(s)"));
+                            renderCards[0].run();
+                        });
+                    } catch (Exception error) {
+                        status.setText(zh ? "卡片 JSON 无效" : "Invalid cards JSON");
+                    }
+                }).show();
+        }));
+        cardsCard.addView(ui.button(zh ? "导出卡片 JSON" : "Export cards JSON", () -> {
+            var array = new org.json.JSONArray();
+            for (NfcCard savedCard : cards) {
+                try { array.put(new org.json.JSONObject(NfcProfile.encode(savedCard))); } catch (Exception ignored) {}
+            }
+            String json = array.toString();
+            ui.dialog(zh ? "门禁卡 JSON" : "Access cards JSON", json)
+                .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
+                    var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YNFC cards", json));
+                    status.setText(zh ? "已复制门禁卡 JSON" : "Cards JSON copied");
+                })
+                .setNeutralButton(zh ? "保存到文件夹" : "Save to folder", (d, w) -> {
+                    if (!services.capabilityGranted("documents")) {
+                        status.setText(zh ? "请在 YPlugs 为 YNFC 授权文件夹访问" : "Grant YNFC folder access in YPlugs");
+                        return;
+                    }
+                    try {
+                        services.requestTree(selection -> {
+                            if (selection.tree() == null || !selection.writable()) {
+                                status.setText(zh ? "目录没有写权限" : "Folder write access unavailable");
+                                return;
+                            }
+                            try {
+                                worker.submit(() -> {
+                                    try {
+                                        var root = services.openTree(context, selection.tree()).root();
+                                        var resolver = context.getContentResolver();
+                                        if (resolver.getPersistedUriPermissions().stream().noneMatch(grant -> selection.tree().equals(grant.getUri()) && grant.isWritePermission()))
+                                            throw new java.io.IOException("write grant unavailable");
+                                        var document = android.provider.DocumentsContract.createDocument(resolver, root, "application/json", "YNFC-cards-" + System.currentTimeMillis() + ".json");
+                                        if (document == null) throw new java.io.IOException("document unavailable");
+                                        try (var out = resolver.openOutputStream(document, "w")) {
+                                            if (out == null) throw new java.io.IOException("stream unavailable");
+                                            out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        }
+                                        note(zh ? "导出门禁卡 JSON" : "Exported cards JSON");
+                                        page.post(() -> status.setText(zh ? "门禁卡 JSON 已保存" : "Cards JSON saved"));
+                                    } catch (Exception error) {
+                                        page.post(() -> status.setText(zh ? "保存失败" : "Save failed"));
+                                    }
+                                    return null;
+                                });
+                            } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+                        });
+                    } catch (RuntimeException error) { status.setText(zh ? "目录选择器不可用" : "Picker unavailable"); }
+                }).show();
+        }));
         cardsCard.addView(ui.button(zh ? "新增门禁卡" : "Add access card", () -> openEditor.accept(null)));
         cardsCard.addView(ui.button(zh ? "将当前 UID 保存为门禁卡" : "Save current UID as card", () -> {
             try {
@@ -388,6 +478,79 @@ public final class NfcPlugin implements YHostedPlugin {
                 hostStatus.setText(zh ? "任务繁忙" : "Busy");
             }
         };
+        hostCard.addView(ui.label(zh ? "NFC 诊断信息" : "NFC diagnostics"));
+        var diagSummary = ui.summary(zh ? "尚未运行诊断" : "Diagnostics not run");
+        hostCard.addView(diagSummary);
+        hostCard.addView(ui.button(zh ? "运行 NFC 诊断" : "Run NFC diagnostics", () -> {
+            diagSummary.setText(zh ? "正在收集诊断…" : "Collecting diagnostics…");
+            try {
+                worker.submit(() -> {
+                    var out = new StringBuilder();
+                    out.append("hardware=").append(nfcHardwareState(context, zh)).append("\n");
+                    out.append("root=").append(services.permissions().root()).append("\n");
+                    try {
+                        var result = services.runRoot(
+                            "echo '=== nfc props ==='; getprop | grep -i nfc | head -n 60; " +
+                            "echo '=== nfc process ==='; pidof com.android.nfc; ps -A | grep -i nfc | head -n 10; " +
+                            "echo '=== nfc service ==='; dumpsys nfc 2>/dev/null | head -n 220; " +
+                            "echo '=== HAL libs ==='; ls -l /vendor/lib64/*nfc* /system/lib64/*nfc* /vendor/lib/*nfc* /system/lib/*nfc* 2>/dev/null | head -n 40; " +
+                            "echo '=== nfc config ==='; ls -l /vendor/etc/*nfc* /system/etc/*nfc* /data/vendor/nfc 2>/dev/null | head -n 40; " +
+                            "echo '=== nfc logcat ==='; logcat -d -t 300 2>/dev/null | grep -iE 'nfc|NxpNci|Sn220|st21|pn5' | tail -n 140",
+                            25, 128 * 1024, false);
+                        out.append(result.ok() ? result.output() : ("collector status=" + result.status() + "\n"));
+                    } catch (RuntimeException error) {
+                        out.append("collector failed: ").append(error.getClass().getSimpleName()).append("\n");
+                    }
+                    final String text = out.substring(0, Math.min(out.length(), 8000));
+                    page.post(() -> {
+                        diagSummary.setText(text);
+                        note(zh ? "运行 NFC 诊断" : "Ran NFC diagnostics");
+                        renderLog.run();
+                    });
+                    return null;
+                });
+            } catch (RuntimeException busy) { diagSummary.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
+        hostCard.addView(ui.button(zh ? "导出 NFC 诊断报告" : "Export NFC diagnostics", () -> {
+            if (!services.capabilityGranted("documents")) {
+                diagSummary.setText(zh ? "请在 YPlugs 为 YNFC 授权文件夹访问" : "Grant YNFC folder access in YPlugs");
+                return;
+            }
+            String report = diagSummary.getText().toString();
+            if (report.isBlank() || report.equals(zh ? "尚未运行诊断" : "Diagnostics not run")) {
+                diagSummary.setText(zh ? "请先运行 NFC 诊断" : "Run NFC diagnostics first");
+                return;
+            }
+            try {
+                services.requestTree(selection -> {
+                    if (selection.tree() == null || !selection.writable()) {
+                        diagSummary.setText(zh ? "目录没有写权限" : "Folder write access unavailable");
+                        return;
+                    }
+                    try {
+                        worker.submit(() -> {
+                            try {
+                                var root = services.openTree(context, selection.tree()).root();
+                                var resolver = context.getContentResolver();
+                                if (resolver.getPersistedUriPermissions().stream().noneMatch(grant -> selection.tree().equals(grant.getUri()) && grant.isWritePermission()))
+                                    throw new java.io.IOException("write grant unavailable");
+                                var document = android.provider.DocumentsContract.createDocument(resolver, root, "text/plain", "YNFC-diagnostics-" + System.currentTimeMillis() + ".txt");
+                                if (document == null) throw new java.io.IOException("document unavailable");
+                                try (var out = resolver.openOutputStream(document, "w")) {
+                                    if (out == null) throw new java.io.IOException("stream unavailable");
+                                    out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                }
+                                note(zh ? "导出 NFC 诊断报告" : "Exported NFC diagnostics");
+                                page.post(() -> diagSummary.setText(zh ? "诊断报告已导出" : "Diagnostics exported"));
+                            } catch (Exception error) {
+                                page.post(() -> diagSummary.setText(zh ? "导出失败" : "Export failed"));
+                            }
+                            return null;
+                        });
+                    } catch (RuntimeException busy) { diagSummary.setText(zh ? "任务繁忙" : "Busy"); }
+                });
+            } catch (RuntimeException error) { diagSummary.setText(zh ? "目录选择器不可用" : "Picker unavailable"); }
+        }));
         hostCard.addView(ui.button(zh ? "查询宿主 NFC 状态" : "Query host NFC status", () -> hostCall.accept("status", false)));
         hostCard.addView(ui.button(zh ? "宿主启用 NFC" : "Enable NFC in host", () -> hostCall.accept("set", true)));
         hostCard.addView(ui.button(zh ? "宿主关闭 NFC" : "Disable NFC in host", () -> hostCall.accept("set", false)));

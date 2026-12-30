@@ -157,7 +157,8 @@ class TaskManagerPlugin : YHostedPlugin {
         val sortDesc = ui.switchControl(tr("Descending order", "降序排列"), config.snapshot().values().flag("sortDesc", true))
         val list = ui.list()
         val controls = ui.card(page)
-        controls.addView(mode); controls.addView(status); controls.addView(refresh); controls.addView(auto)
+        val frameworkStatus = ui.summary(tr("LSPosed: not checked", "LSPosed：未检测"))
+        controls.addView(mode); controls.addView(status); controls.addView(frameworkStatus); controls.addView(refresh); controls.addView(auto)
         controls.addView(intervalPicker); controls.addView(filter)
         controls.addView(showUser); controls.addView(showSystem); controls.addView(showLinux)
         controls.addView(sorter); controls.addView(sortDesc); controls.addView(confirmKill)
@@ -247,6 +248,36 @@ class TaskManagerPlugin : YHostedPlugin {
             }
         }
 
+        fun openAppNotificationSettings(pkg: String) {
+            try {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(fallback)
+                } catch (_: Exception) { status.text = tr("Cannot open notification settings", "无法打开通知设置") }
+            }
+        }
+
+        fun detectLsposed(): String {
+            if (!rootReady()) return tr("LSPosed: root not authorized", "LSPosed：未授权 Root")
+            return try {
+                val result = services.runRoot(
+                    "for d in /data/adb/lspd /data/adb/modules/*lsposed* /data/adb/modules/*LSPosed*; do [ -e \"\$d\" ] && echo \"found:\$d\"; done; " +
+                        "ls -ld /data/adb/lspd 2>/dev/null; getprop ro.build.version.sdk 2>/dev/null", 6, 8192, false)
+                if (!result.ok()) return tr("LSPosed: probe failed", "LSPosed：检测失败")
+                val text = result.output()
+                when {
+                    text.contains("/data/adb/lspd") || text.contains("lsposed", true) -> tr("LSPosed: detected", "LSPosed：已检测到") + "\n" + text.lineSequence().take(4).joinToString(" | ")
+                    else -> tr("LSPosed: not detected", "LSPosed：未检测到")
+                }
+            } catch (_: Exception) { tr("LSPosed: probe failed", "LSPosed：检测失败") }
+        }
+
         fun detailText(row: Row): String {
             val out = StringBuilder()
             out.append("PID ${row.pid} · PPID ${row.ppid} · UID ${row.uid} · RSS ${row.rss / 1024} MiB\n")
@@ -255,8 +286,12 @@ class TaskManagerPlugin : YHostedPlugin {
             out.append("\nCPU ").append(formatPercent(row.cpu)).append('\n')
             try {
                 val result = services.runRoot(
-                    "cat /proc/${row.pid}/status 2>/dev/null | head -n 45; echo ---; cat /proc/${row.pid}/cmdline 2>/dev/null | tr '\\0' ' '; echo; echo ---; cat /proc/${row.pid}/oom_score_adj 2>/dev/null; echo ---; cat /proc/${row.pid}/cgroup 2>/dev/null",
-                    6, 32 * 1024, false)
+                    "cat /proc/${row.pid}/status 2>/dev/null | head -n 45; echo ---; cat /proc/${row.pid}/cmdline 2>/dev/null | tr '\\0' ' '; echo; echo ---; " +
+                        "awk '{print \"state=\"\$3\" ppid=\"\$4\" nice=\"\$19\" threads=\"\$20\" starttime=\"\$22\" vmsize=\"\$23}' /proc/${row.pid}/stat 2>/dev/null; " +
+                        "echo ---; readlink /proc/${row.pid}/exe 2>/dev/null; echo; echo ---; ls -l /proc/${row.pid}/fd 2>/dev/null | wc -l; echo ---; " +
+                        "cat /proc/${row.pid}/oom_score_adj 2>/dev/null; echo ---; cat /proc/${row.pid}/cgroup 2>/dev/null; echo ---; " +
+                        "cat /proc/${row.ppid}/cmdline 2>/dev/null | tr '\\0' ' '; echo",
+                    6, 48 * 1024, false)
                 if (result.ok()) out.append(result.output()) else out.append("detail unavailable: ${result.status()}")
             } catch (e: Exception) {
                 out.append("detail failed")
@@ -374,11 +409,13 @@ class TaskManagerPlugin : YHostedPlugin {
                         val memory = "${tr("RAM", "内存")}: ${(mem.totalMem - mem.availMem).coerceAtLeast(0) / 1048576} / ${mem.totalMem / 1048576} MiB"
                         val authorized = rootReady()
                         val result = processes()
+                        val framework = detectLsposed()
                         page.post {
                             if (active.get()) {
                                 refresh.isEnabled = true
                                 if (mode.selectedItemPosition != selected) { collect(); return@post }
                                 rows = result
+                                frameworkStatus.text = framework
                                 status.text = memory + "\n" + if (authorized)
                                     "${result.size} ${tr("processes", "个进程")} · ${result.count { it.kind == 0 }} ${tr("user", "用户")} · ${result.count { it.kind == 1 }} ${tr("system", "系统")} · ${result.count { it.kind == 2 }} Linux"
                                 else tr("Authorize Root in YPlugs first", "请先在 YPlugs 授权 Root")
@@ -477,6 +514,7 @@ class TaskManagerPlugin : YHostedPlugin {
             if (pkg != null) {
                 if (row.kind == 0) actions.add(tr("Launch app", "启动应用") to { launchApp(pkg) })
                 actions.add(tr("App info", "应用信息") to { openAppInfo(pkg) })
+                actions.add(tr("Notification settings", "通知设置") to { openAppNotificationSettings(pkg) })
             }
             if (eligible && pkg != null) actions.add(tr("Force stop app", "强制停止应用") to { confirmForceStop(row, pkg) })
             ui.dialog(row.display, "PID ${row.pid} · PPID ${row.ppid} · UID ${row.uid} · RSS ${row.rss / 1024} MiB · ${row.kindLabel}")

@@ -17,12 +17,18 @@ import org.json.JSONObject;
 
 public final class ParameterPlugin implements YHostedPlugin {
     private YHostedTargetProfiles profiles;
+    private com.yagay.common.sdk.config.YConfigStore store;
     private YHostedServices services;
     private YTaskScope worker;
 
     @Override public AutoCloseable start(Context app, YCommon common, YHostedPluginAccess access) throws Exception {
         services = YHostedServices.forPlugin(common, access);
-        profiles = new YHostedTargetProfiles(services.config("yparam", YHostedTargetProfiles.schema()), EnvironmentTarget.class.getName(), app.getPackageName());
+        Map<String,Object> schema = new LinkedHashMap<>(YHostedTargetProfiles.schema());
+        schema.put("showSystem", false);
+        schema.put("configuredOnly", false);
+        schema.put("baselines", "{}");
+        store = services.config("yparam", schema);
+        profiles = new YHostedTargetProfiles(store, EnvironmentTarget.class.getName(), app.getPackageName());
         worker = new YTaskScope("yparam", 1, 16);
         return () -> worker.close();
     }
@@ -131,6 +137,7 @@ public final class ParameterPlugin implements YHostedPlugin {
         var page = ui.page();
         var presetsPage = ui.page();
         var fieldsPage = ui.page();
+        var appsPage = ui.page();
         var diagPage = ui.page();
         var group = ui.card(page);
         group.addView(ui.label(zh ? "应用参数配置" : "Application environment profiles"));
@@ -389,6 +396,76 @@ public final class ParameterPlugin implements YHostedPlugin {
                     save(target.getText().toString().trim(), "{}", status, () -> { refresh.run(); load.run(); }, zh);
                 }).show()));
 
+        var appsCard = ui.card(appsPage);
+        appsCard.addView(ui.label(zh ? "已安装应用列表" : "Installed applications"));
+        appsCard.addView(ui.summary(zh ? "点击应用即可载入其配置；显示已覆盖字段数与配置状态。" : "Tap an app to load its profile; shows override count and configuration state."));
+        var appFilter = ui.search(zh ? "搜索应用名称或包名" : "Search app name or package");
+        appsCard.addView(appFilter);
+        var appPrefs = store.snapshot().values();
+        var showSystem = ui.switchControl(zh ? "显示系统应用" : "Show system apps", appPrefs.flag("showSystem", false));
+        var configuredOnly = ui.switchControl(zh ? "仅显示已配置应用" : "Configured apps only", appPrefs.flag("configuredOnly", false));
+        appsCard.addView(showSystem);
+        appsCard.addView(configuredOnly);
+        var appStatus = ui.summary("");
+        appsCard.addView(appStatus);
+        var appList = ui.list();
+        appsCard.addView(appList);
+        Runnable[] reloadApps = new Runnable[1];
+        reloadApps[0] = () -> {
+            try {
+                var pm = context.getPackageManager();
+                String self = context.getPackageName();
+                String query = appFilter.getText().toString().trim().toLowerCase(Locale.ROOT);
+                var configured = profiles.profiles();
+                var rows = new ArrayList<String[]>();
+                for (var info : pm.getInstalledApplications(0)) {
+                    String pkg = info.packageName;
+                    if (pkg.equals(self) || pkg.equals("android") || pkg.equals("com.android.systemui")) continue;
+                    boolean system = (info.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                    if (system && !showSystem.isChecked()) continue;
+                    String profile = configured.getOrDefault(pkg, "{}");
+                    int overrides = new AppConfig().overrideCount();
+                    try { overrides = new AppConfig().fromJson(profile).overrideCount(); } catch (Exception ignored) {}
+                    boolean hasProfile = !"{}".equals(profile) && !profile.isEmpty();
+                    if (configuredOnly.isChecked() && !hasProfile) continue;
+                    String label = pm.getApplicationLabel(info).toString();
+                    if (!query.isEmpty() && !label.toLowerCase(Locale.ROOT).contains(query) && !pkg.toLowerCase(Locale.ROOT).contains(query)) continue;
+                    rows.add(new String[]{label + " (" + pkg + ") · " + (hasProfile ? (zh ? "已配置 " : "configured ") + overrides : (zh ? "未配置" : "no profile")), pkg});
+                }
+                rows.sort(Comparator.comparing((String[] a) -> a[0].toLowerCase(Locale.ROOT)));
+                var labels = new ArrayList<String>();
+                for (String[] row : rows) labels.add(row[0]);
+                ui.setRows(appList, labels);
+                appStatus.setText(zh ? "共 " + rows.size() + " 个应用 · 点击载入配置" : rows.size() + " apps · tap to load profile");
+                appList.setOnItemClickListener((parent, view, position, id) -> {
+                    if (position < 0 || position >= rows.size()) return;
+                    target.setText(rows.get(position)[1]);
+                    load.run();
+                    appStatus.setText(zh ? "已选择 " + rows.get(position)[1] + "，切换到配置页编辑" : "Selected " + rows.get(position)[1] + "; edit on Profile page");
+                });
+            } catch (Exception error) { appStatus.setText(zh ? "读取应用列表失败" : "Failed to load apps"); }
+        };
+        Runnable saveAppPrefs = () -> {
+            try {
+                var snap = store.refresh();
+                store.patch(snap.revision(), Map.of("showSystem", showSystem.isChecked(), "configuredOnly", configuredOnly.isChecked()));
+            } catch (Exception ignored) {}
+        };
+        showSystem.setOnCheckedChangeListener((b, c) -> { saveAppPrefs.run(); reloadApps[0].run(); });
+        configuredOnly.setOnCheckedChangeListener((b, c) -> { saveAppPrefs.run(); reloadApps[0].run(); });
+        appFilter.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { reloadApps[0].run(); }
+            public void afterTextChanged(android.text.Editable s) {}
+        });
+        appsCard.addView(ui.button(zh ? "刷新应用列表" : "Refresh app list", () -> reloadApps[0].run()));
+        appsCard.addView(ui.button(zh ? "复制已选包名" : "Copy selected package", () -> {
+            var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YParam", target.getText().toString().trim()));
+            appStatus.setText(zh ? "已复制包名" : "Package copied");
+        }));
+        reloadApps[0].run();
+
         var diagCard = ui.card(diagPage);
         diagCard.addView(ui.label(zh ? "目标应用信息诊断" : "Target app diagnostics"));
         var diagText = ui.summary(zh ? "输入或选择包名后点击读取" : "Enter or pick a package, then load");
@@ -477,8 +554,8 @@ public final class ParameterPlugin implements YHostedPlugin {
             } catch (RuntimeException busy) { diagText.setText(zh ? "任务繁忙" : "Busy"); }
         }));
         return ui.paged(
-                zh ? List.of("配置", "预设", "参数", "诊断") : List.of("Profile", "Presets", "Parameters", "Diagnostics"),
-                List.of(ui.scroll(page), ui.scroll(presetsPage), ui.scroll(fieldsPage), ui.scroll(diagPage)));
+                zh ? List.of("配置", "预设", "参数", "应用", "诊断") : List.of("Profile", "Presets", "Parameters", "Apps", "Diagnostics"),
+                List.of(ui.scroll(page), ui.scroll(presetsPage), ui.scroll(fieldsPage), ui.scroll(appsPage), ui.scroll(diagPage)));
     }
 
     private void save(String process, String raw, android.widget.TextView status, Runnable refresh, boolean zh) {

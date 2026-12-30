@@ -93,8 +93,20 @@ public final class PowerPlugin implements YHostedPlugin {
         flags.addView(debuggerTrace);
         var systemIdentity = ui.switchControl(zh ? "模拟系统应用身份（isSystemApp）" : "Simulate System App identity (isSystemApp)", false);
         var permissionGrant = ui.switchControl(zh ? "模拟应用侧权限检查为已授予" : "Simulate app-side permission checks as granted", false);
+        var tracePermissions = ui.switchControl(zh ? "权限检查观察" : "Permission check observation", false);
+        var traceExceptions = ui.switchControl(zh ? "异常观察（配置项）" : "Exception observation (config)", false);
+        var traceSecurityApis = ui.switchControl(zh ? "安全 API 观察（权限/加载）" : "Security API observation (permission/load)", false);
+        var traceStacks = ui.switchControl(zh ? "堆栈查询观察（配置项）" : "Stack query observation (config)", false);
+        var traceNative = ui.switchControl(zh ? "原生库加载观察" : "Native library load observation", false);
+        var traceSyscalls = ui.switchControl(zh ? "系统调用观察（需宿主原生追踪）" : "Syscall observation (host native trace required)", false);
         flags.addView(systemIdentity);
         flags.addView(permissionGrant);
+        flags.addView(tracePermissions);
+        flags.addView(traceExceptions);
+        flags.addView(traceSecurityApis);
+        flags.addView(traceStacks);
+        flags.addView(traceNative);
+        flags.addView(traceSyscalls);
 
         Runnable load = () -> {
             try {
@@ -106,6 +118,12 @@ public final class PowerPlugin implements YHostedPlugin {
                 debuggerTrace.setChecked(j.optBoolean("debuggerTrace", false));
                 systemIdentity.setChecked(j.optBoolean("systemIdentity", false));
                 permissionGrant.setChecked(j.optBoolean("permissionGrant", false));
+                tracePermissions.setChecked(j.optBoolean("tracePermissions", false));
+                traceExceptions.setChecked(j.optBoolean("traceExceptions", false));
+                traceSecurityApis.setChecked(j.optBoolean("traceSecurityApis", false));
+                traceStacks.setChecked(j.optBoolean("traceStacks", false));
+                traceNative.setChecked(j.optBoolean("traceNative", false));
+                traceSyscalls.setChecked(j.optBoolean("traceSyscalls", false));
                 status.setText(zh ? "已读取配置" : "Profile loaded");
             } catch (Exception e) {
                 status.setText(zh ? "读取失败" : "Read failed");
@@ -181,6 +199,12 @@ public final class PowerPlugin implements YHostedPlugin {
                 j.put("debuggerTrace", debuggerTrace.isChecked());
                 j.put("systemIdentity", systemIdentity.isChecked());
                 j.put("permissionGrant", permissionGrant.isChecked());
+                j.put("tracePermissions", tracePermissions.isChecked());
+                j.put("traceExceptions", traceExceptions.isChecked());
+                j.put("traceSecurityApis", traceSecurityApis.isChecked());
+                j.put("traceStacks", traceStacks.isChecked());
+                j.put("traceNative", traceNative.isChecked());
+                j.put("traceSyscalls", traceSyscalls.isChecked());
             } catch (Exception e) {
                 status.setText(zh ? "编码失败" : "Encode failed");
                 return;
@@ -269,11 +293,15 @@ public final class PowerPlugin implements YHostedPlugin {
                 fileTrace.setChecked(true); packageScan.setChecked(true); propTrace.setChecked(true);
                 cmdTrace.setChecked(true); debuggerTrace.setChecked(true);
                 systemIdentity.setChecked(false); permissionGrant.setChecked(false);
+                tracePermissions.setChecked(false); traceExceptions.setChecked(false); traceSecurityApis.setChecked(false);
+                traceStacks.setChecked(false); traceNative.setChecked(false); traceSyscalls.setChecked(false);
                 try {
                     JSONObject j = new JSONObject();
                     j.put("fileTrace", true); j.put("packageScan", true); j.put("propTrace", true);
                     j.put("cmdTrace", true); j.put("debuggerTrace", true);
                     j.put("systemIdentity", false); j.put("permissionGrant", false);
+                    j.put("tracePermissions", false); j.put("traceExceptions", false); j.put("traceSecurityApis", false);
+                    j.put("traceStacks", false); j.put("traceNative", false); j.put("traceSyscalls", false);
                     save(app[0], j.toString(), status, refresh, zh);
                 } catch (Exception e) {
                     status.setText(zh ? "编码失败" : "Encode failed");
@@ -335,6 +363,59 @@ public final class PowerPlugin implements YHostedPlugin {
                     return null;
                 });
             } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
+        diagCard.addView(ui.button(zh ? "分析 YPowerTrace 日志与退出信息" : "Analyze YPowerTrace logs & exit info", () -> {
+            String pkg = target.getText().toString().trim().split(":", 2)[0];
+            if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) { status.setText(zh ? "请先填写目标包名" : "Enter a target package first"); return; }
+            diagSummary.setText(zh ? "正在分析追踪日志…" : "Analyzing trace logs…");
+            try {
+                worker.submit(() -> {
+                    String text = analyzeTrace(pkg, zh);
+                    page.post(() -> {
+                        diagSummary.setText(text.length() > 800 ? text.substring(0, 800) + "…" : text);
+                        ui.dialog(zh ? "YPowerTrace 日志分析" : "YPowerTrace log analysis", text)
+                            .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
+                                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YPower trace", text));
+                                status.setText(zh ? "已复制分析结果" : "Analysis copied");
+                            }).setNegativeButton(android.R.string.cancel, null).show();
+                    });
+                    return null;
+                });
+            } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
+        diagCard.addView(ui.button(zh ? "静态扫描目标 APK API" : "Static scan target APK APIs", () -> {
+            String pkg = target.getText().toString().trim().split(":", 2)[0];
+            if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) { status.setText(zh ? "请先填写目标包名" : "Enter a target package first"); return; }
+            if (!"authorized".equals(services.permissions().root())) { status.setText(zh ? "请先在 YPlugs 授权 Root" : "Authorize Root in YPlugs first"); return; }
+            diagSummary.setText(zh ? "正在静态扫描 APK DEX…" : "Scanning APK DEX…");
+            try {
+                worker.submit(() -> {
+                    String text = scanStaticApis(pkg, zh);
+                    page.post(() -> {
+                        diagSummary.setText(text.length() > 800 ? text.substring(0, 800) + "…" : text);
+                        ui.dialog(zh ? "APK 静态 API 扫描" : "APK static API scan", text)
+                            .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
+                                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YPower static scan", text));
+                                status.setText(zh ? "已复制扫描结果" : "Scan copied");
+                            }).setNegativeButton(android.R.string.cancel, null).show();
+                    });
+                    return null;
+                });
+            } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
+        diagCard.addView(ui.button(zh ? "生成修复建议" : "Generate fix recommendations", () -> {
+            List<PowerDiagnostics.Finding> snapshotFindings;
+            synchronized (findings) { snapshotFindings = new ArrayList<>(findings); }
+            if (snapshotFindings.isEmpty()) { status.setText(zh ? "请先运行环境检测" : "Run an environment scan first"); return; }
+            String advice = recommendations(snapshotFindings, zh);
+            ui.dialog(zh ? "修复建议" : "Fix recommendations", advice)
+                .setPositiveButton(zh ? "复制" : "Copy", (d, w) -> {
+                    var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YPower recommendations", advice));
+                    status.setText(zh ? "已复制修复建议" : "Recommendations copied");
+                }).setNegativeButton(android.R.string.cancel, null).show();
         }));
         diagCard.addView(ui.button(zh ? "查看规则目录" : "View rule catalog", () -> {
             var counts = PowerDiagnostics.categoryCounts();
@@ -465,6 +546,77 @@ public final class PowerPlugin implements YHostedPlugin {
         return ui.paged(
                 zh ? List.of("配置", "Root", "诊断", "宿主") : List.of("Profile", "Root", "Diagnostics", "Host"),
                 List.of(ui.scroll(page), ui.scroll(rootPage), ui.scroll(diagPage), ui.scroll(hostPage)));
+    }
+
+    private String analyzeTrace(String pkg, boolean zh) {
+        String command = "echo '=== YPowerTrace events ==='; " +
+            "logcat -d -t 3000 2>/dev/null | grep -aE 'ypower|YPower|file_probe|pkg_probe|prop_probe|cmd_probe|debug_probe|perm_probe|native_load|stack_probe|power_ready' | tail -n 500; " +
+            "echo; echo '=== exit info ==='; dumpsys activity exit-info " + shellQuote(pkg) + " 2>/dev/null | head -n 160; " +
+            "echo; echo '=== process ==='; ps -A -o PID,PPID,UID,RSS,NAME 2>/dev/null | grep " + shellQuote(pkg) + " | head -n 20";
+        try {
+            var result = services.runRoot(command, 25, 128 * 1024, false);
+            if (!result.ok()) return (zh ? "采集失败：" : "Collect failed: ") + result.status();
+            String raw = result.output();
+            var counts = new LinkedHashMap<String, Integer>();
+            for (String token : new String[]{"file_probe", "pkg_probe", "prop_probe", "cmd_probe", "debug_probe", "perm_probe", "native_load", "stack_probe", "power_ready"}) {
+                int count = 0, index = 0;
+                while ((index = raw.indexOf(token, index)) >= 0) { count++; index += token.length(); }
+                if (count > 0) counts.put(token, count);
+            }
+            var out = new StringBuilder();
+            out.append(zh ? "目标：" : "Target: ").append(pkg).append('\n');
+            out.append(zh ? "事件聚合：" : "Event totals: ");
+            if (counts.isEmpty()) out.append(zh ? "未发现事件码" : "no event codes");
+            else for (var entry : counts.entrySet()) out.append(entry.getKey()).append('=').append(entry.getValue()).append("  ");
+            out.append("\n\n").append(raw);
+            String text = out.toString();
+            return text.length() > 12000 ? text.substring(0, 12000) + "\n[truncated]" : text;
+        } catch (RuntimeException error) {
+            return (zh ? "采集异常：" : "Collect error: ") + error.getClass().getSimpleName();
+        }
+    }
+
+    private String scanStaticApis(String pkg, boolean zh) {
+        String command = "apk=$(pm path " + shellQuote(pkg) + " 2>/dev/null | head -n 1 | cut -d: -f2); " +
+            "echo \"apk=$apk\"; [ -n \"$apk\" ] || exit 0; " +
+            "echo '=== dex API references ==='; " +
+            "unzip -p \"$apk\" 'classes*.dex' 2>/dev/null | grep -aoE 'Landroid/os/Debug;|getprop|/system/bin/su|/system/xbin/su|magisk|kernelsu|frida|xposed|lsposed|ptrace|Runtime;->exec|System;->loadLibrary|checkPermission|getStackTrace|/proc/self|/data/adb|getInstalledPackages|getPackageInfo' | sort | uniq -c | sort -rn | head -n 80; " +
+            "echo '=== native libraries ==='; unzip -l \"$apk\" 2>/dev/null | grep -E '\\.so$' | head -n 40; " +
+            "echo '=== manifest flags ==='; dumpsys package " + shellQuote(pkg) + " 2>/dev/null | grep -E 'flags=|versionName|targetSdk|DEBUGGABLE' | head -n 20";
+        try {
+            var result = services.runRoot(command, 30, 96 * 1024, false);
+            if (!result.ok()) return (zh ? "扫描失败：" : "Scan failed: ") + result.status();
+            String raw = result.output();
+            return (zh ? "静态扫描（仅本地 Root 读取，不修改 APK）\n" : "Static scan (read-only via Root; APK untouched)\n") + raw;
+        } catch (RuntimeException error) {
+            return (zh ? "扫描异常：" : "Scan error: ") + error.getClass().getSimpleName();
+        }
+    }
+
+    private static String recommendations(List<PowerDiagnostics.Finding> findings, boolean zh) {
+        var out = new StringBuilder();
+        int hits = 0;
+        for (var finding : findings) {
+            if (!"HIT".equals(finding.status())) continue;
+            hits++;
+            String advice = switch (finding.category()) {
+                case "root", "mount" -> zh ? "隐藏 Root 路径与挂载痕迹（DenyList / Hide My Applist），避免目标应用读取 /data/adb 与 overlay 挂载。" : "Hide root paths and mounts (DenyList / Hide My Applist) so the app cannot read /data/adb or overlay mounts.";
+                case "hook" -> zh ? "检查 LSPosed 作用域，仅对必要应用启用模块，并隐藏 Hook 框架映射。" : "Review LSPosed scope, enable modules only for required apps and hide hook framework maps.";
+                case "debugger" -> zh ? "关闭 USB 调试和开发者选项中的调试器，重启目标进程后复测。" : "Disable USB debugging and debugger attachment, restart the target process and rescan.";
+                case "package" -> zh ? "隐藏 Root/模块管理器应用（工作资料、多用户或 HMA 隔离）。" : "Hide root/module manager apps via work profile, secondary user or HMA isolation.";
+                case "property" -> zh ? "设备属性暴露了 Bootloader/调试状态，考虑完整性修复模块并避免 test-keys。" : "Device properties expose bootloader/debug state; consider integrity fixes and avoid test-keys.";
+                case "selinux" -> zh ? "保持 SELinux Enforcing，避免 permissive 模式。" : "Keep SELinux enforcing and avoid permissive mode.";
+                case "command" -> zh ? "目标应用检测 su/getprop/mount/getenforce，结合 YPowerTrace 事件定位调用路径。" : "Target probes su/getprop/mount/getenforce; use YPowerTrace events to locate call paths.";
+                case "static" -> zh ? "DEX 中存在检测相关字符串，考虑代码混淆/移除检测引用。" : "DEX contains detection strings; consider obfuscation or removing detection references.";
+                case "native", "binder" -> zh ? "原生层存在探测行为，使用宿主原生追踪（atrace）进一步确认。" : "Native-layer probing observed; confirm with host native tracing (atrace).";
+                default -> zh ? "检查对应规则证据并复测。" : "Review the rule evidence and rescan.";
+            };
+            out.append("• ").append(finding.ruleId()).append(" (").append(finding.category()).append("): ").append(advice);
+            if (finding.evidence() != null && !finding.evidence().isBlank()) out.append("  [").append(finding.evidence().substring(0, Math.min(120, finding.evidence().length()))).append("]");
+            out.append('\n');
+        }
+        if (hits == 0) return zh ? "未发现命中项，无需修复。可继续使用诊断会话与追踪日志观察。" : "No hits found; no fix needed. Continue with diagnostics session and trace logs.";
+        return out.toString();
     }
 
     private static String shellQuote(String value) {

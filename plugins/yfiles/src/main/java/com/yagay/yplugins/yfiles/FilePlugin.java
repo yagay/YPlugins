@@ -505,6 +505,247 @@ public final class FilePlugin implements YHostedPlugin {
         return "application/octet-stream";
     }
 
+    private byte[] readPrefix(Context context,Uri uri,int max)throws java.io.IOException{
+        try(var input=context.getContentResolver().openInputStream(uri)){
+            if(input==null)throw new java.io.IOException("stream unavailable");
+            var out=new java.io.ByteArrayOutputStream();
+            byte[] buffer=new byte[8192];int count;
+            while(out.size()<max&&(count=input.read(buffer,0,Math.min(buffer.length,max-out.size())))!=-1){
+                if(!active.get()||Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("cancelled");
+                out.write(buffer,0,count);
+            }
+            return out.toByteArray();
+        }
+    }
+    private String sha256(Context context,Uri uri)throws Exception{
+        var digest=java.security.MessageDigest.getInstance("SHA-256");
+        try(var input=context.getContentResolver().openInputStream(uri)){
+            if(input==null)throw new java.io.IOException("stream unavailable");
+            byte[] buffer=new byte[64*1024];int count;
+            while((count=input.read(buffer))!=-1){
+                if(!active.get()||Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("cancelled");
+                digest.update(buffer,0,count);
+            }
+        }
+        var hex=new StringBuilder();
+        for(byte b:digest.digest())hex.append(String.format(Locale.ROOT,"%02x",b&0xff));
+        return hex.toString();
+    }
+    private void showSha256(Context context,YHostedViews ui,android.widget.TextView status,
+                            Uri treeUri,YHostedDocumentTree.Item item,boolean zh){
+        status.setText(zh?"正在计算 SHA-256…":"Computing SHA-256…");
+        try{worker.submit(()->{
+            try{
+                var digest=sha256(context,item.uri());
+                status.post(()->{
+                    if(!active.get())return;
+                    status.setText((zh?"SHA-256：":"SHA-256: ")+digest);
+                    var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFiles SHA-256",digest));
+                    ui.dialog(item.name(),"SHA-256\n"+digest).setPositiveButton(android.R.string.ok,null).show();
+                });
+            }catch(Exception error){status.post(()->{if(active.get())status.setText(zh?"计算 SHA-256 失败":"SHA-256 failed");});}
+            return null;
+        });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+    }
+    private void showTextPreview(Context context,YHostedViews ui,android.widget.TextView status,
+                                 YHostedDocumentTree.Item item,boolean editable,boolean zh){
+        status.setText(zh?"正在读取文本…":"Reading text…");
+        try{worker.submit(()->{
+            try{
+                byte[] bytes=readPrefix(context,item.uri(),128*1024);
+                boolean truncated=bytes.length>=128*1024;
+                String text=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+                status.post(()->{
+                    if(!active.get())return;
+                    status.setText("");
+                    if(!editable){
+                        ui.dialog(item.name(),(truncated?(zh?"[仅预览前 128 KiB]\n":"[Preview limited to first 128 KiB]\n"):"")+text)
+                            .setPositiveButton(zh?"复制文本":"Copy text",(d,w)->{
+                                var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText(item.name(),text));
+                                status.setText(zh?"文本已复制":"Text copied");
+                            }).setNegativeButton(android.R.string.cancel,null).show();
+                        return;
+                    }
+                    var input=ui.search(zh?"文本内容":"Text content");
+                    input.setSingleLine(false);input.setMinLines(6);input.setText(text);
+                    var dialog=ui.dialog(zh?"编辑文本":"Edit text",item.name()+(truncated?"\n"+(zh?"文件较大，仅显示前 128 KiB":"Large file; showing first 128 KiB"):""))
+                        .setView(ui.scroll(input)).setNegativeButton(android.R.string.cancel,null)
+                        .setPositiveButton(zh?"保存":"Save",null).show();
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+                        final byte[] data=input.getText().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        button.setEnabled(false);
+                        try{worker.submit(()->{
+                            try{
+                                var resolver=context.getContentResolver();
+                                try(var out=resolver.openOutputStream(item.uri(),"wt")){
+                                    if(out==null)throw new java.io.IOException("stream unavailable");
+                                    out.write(data);
+                                }
+                                button.post(dialog::dismiss);
+                                status.post(()->status.setText(zh?"已保存文本":"Text saved"));
+                            }catch(Exception error){
+                                status.post(()->status.setText(zh?"保存文本失败（检查写入授权）":"Text save failed; check write grant"));
+                                button.post(()->button.setEnabled(true));
+                            }
+                            return null;
+                        });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+                    });
+                });
+            }catch(Exception error){status.post(()->{if(active.get())status.setText(zh?"读取文本失败":"Text read failed");});}
+            return null;
+        });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+    }
+    private void showHexPreview(Context context,YHostedViews ui,android.widget.TextView status,
+                                YHostedDocumentTree.Item item,boolean zh){
+        status.setText(zh?"正在读取十六进制…":"Reading hex…");
+        try{worker.submit(()->{
+            try{
+                byte[] bytes=readPrefix(context,item.uri(),4096);
+                var out=new StringBuilder();
+                for(int offset=0;offset<bytes.length;offset+=16){
+                    out.append(String.format(Locale.ROOT,"%08X  ",offset));
+                    var ascii=new StringBuilder();
+                    for(int i=0;i<16;i++){
+                        if(offset+i<bytes.length){
+                            int value=bytes[i+offset]&0xff;
+                            out.append(String.format(Locale.ROOT,"%02X ",value));
+                            ascii.append(value>=32&&value<127?(char)value:'.');
+                        }else out.append("   ");
+                        if(i==7)out.append(' ');
+                    }
+                    out.append(" |").append(ascii).append("|\n");
+                }
+                String hex=out.toString();
+                status.post(()->{
+                    if(!active.get())return;
+                    status.setText("");
+                    ui.dialog(item.name(),(zh?"前 4096 字节：":"First 4096 bytes:")+"\n"+hex)
+                        .setPositiveButton(zh?"复制":"Copy",(d,w)->{
+                            var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText(item.name(),hex));
+                            status.setText(zh?"十六进制已复制":"Hex copied");
+                        }).setNegativeButton(android.R.string.cancel,null).show();
+                });
+            }catch(Exception error){status.post(()->{if(active.get())status.setText(zh?"读取十六进制失败":"Hex read failed");});}
+            return null;
+        });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+    }
+    private void analyzeDirectory(Context context,YHostedViews ui,android.widget.TextView status,
+                                  Uri treeUri,Uri parent,YHostedDocumentTree.Item item,boolean duplicates,boolean cleanup,boolean zh){
+        status.setText(zh?"正在分析目录…":"Analyzing folder…");
+        try{worker.submit(()->{
+            try{
+                var tree=services.openTree(context,treeUri);
+                Uri rootUri=item==null?parent:item.uri();
+                String rootName=item==null?DocumentsContract.getDocumentId(rootUri):item.name();
+                boolean rootDirectory=item==null||item.directory();
+                var files=new ArrayList<YHostedDocumentTree.Item>();
+                var dirs=new int[]{0};var totalBytes=new long[]{0};
+                var visited=new HashSet<String>();
+                java.util.function.BiConsumer<YHostedDocumentTree.Item,Integer> walk=new java.util.function.BiConsumer<>(){
+                    public void accept(YHostedDocumentTree.Item current,Integer depth){
+                        if(!active.get()||Thread.currentThread().isInterrupted()||depth>32||files.size()>8000||dirs[0]>4000)return;
+                        if(!current.directory()){files.add(current);totalBytes[0]+=Math.max(0,current.bytes());return;}
+                        if(!visited.add(documentKey(current.uri())))return;
+                        dirs[0]++;
+                        try{for(var child:tree.list(current.uri()))accept(child,depth+1);}catch(Exception ignored){}
+                    }
+                };
+                if(rootDirectory){dirs[0]++;for(var child:tree.list(rootUri))walk.accept(child,1);}else files.add(item);
+                var largest=files.stream().sorted(java.util.Comparator.comparingLong(YHostedDocumentTree.Item::bytes).reversed()).limit(8).toList();
+                var groups=new LinkedHashMap<Long,List<YHostedDocumentTree.Item>>();
+                if(duplicates||cleanup){
+                    for(var file:files){if(file.bytes()<=0)continue;groups.computeIfAbsent(file.bytes(),k->new ArrayList<>()).add(file);}
+                }
+                var duplicateGroups=new ArrayList<List<YHostedDocumentTree.Item>>();
+                long wasted=0;int hashed=0;
+                if(duplicates||cleanup){
+                    for(var group:groups.values()){
+                        if(group.size()<2)continue;
+                        if(hashed+group.size()>1200)break;
+                        var byHash=new LinkedHashMap<String,List<YHostedDocumentTree.Item>>();
+                        for(var file:group){
+                            hashed++;
+                            try{byHash.computeIfAbsent(sha256(context,file.uri()),k->new ArrayList<>()).add(file);}catch(Exception ignored){}
+                        }
+                        for(var same:byHash.values()){
+                            if(same.size()<2)continue;
+                            duplicateGroups.add(same);
+                            wasted+=(long)(same.size()-1)*Math.max(0,same.get(0).bytes());
+                        }
+                    }
+                }
+                var out=new StringBuilder();
+                if(!duplicates){
+                    out.append(zh?"目录：":"Folder: ").append(rootName).append("\n");
+                    out.append(zh?"文件：":"Files: ").append(files.size()).append(" · ").append(zh?"子目录：":"Folders: ").append(Math.max(0,dirs[0]-1)).append("\n");
+                    out.append(zh?"总大小：":"Total size: ").append(totalBytes[0]).append(" B (").append(String.format(Locale.ROOT,"%.2f MiB",totalBytes[0]/1048576.0)).append(")\n");
+                    out.append(zh?"最大文件：":"Largest files:\n");
+                    for(var file:largest)out.append("  ").append(file.name()).append(" · ").append(file.bytes()).append(" B\n");
+                    if(cleanup){
+                        var empty=files.stream().filter(f->f.bytes()==0).toList();
+                        var temp=files.stream().filter(f->{String n=f.name().toLowerCase(Locale.ROOT);return n.endsWith(".tmp")||n.endsWith(".log")||n.endsWith(".bak")||n.startsWith(".yfiles-");}).toList();
+                        out.append(zh?"空文件：":"Empty files: ").append(empty.size()).append(" · ").append(zh?"临时/日志：":"Temp/log: ").append(temp.size()).append("\n");
+                        if(!empty.isEmpty())out.append("  ").append(empty.stream().limit(8).map(YHostedDocumentTree.Item::name).collect(java.util.stream.Collectors.joining(", "))).append("\n");
+                        if(!temp.isEmpty())out.append("  ").append(temp.stream().limit(8).map(YHostedDocumentTree.Item::name).collect(java.util.stream.Collectors.joining(", "))).append("\n");
+                    }
+                }
+                if(duplicates||cleanup){
+                    out.append(zh?"重复组：":"Duplicate groups: ").append(duplicateGroups.size())
+                        .append(" · ").append(zh?"可释放：":"Reclaimable: ").append(wasted).append(" B (").append(String.format(Locale.ROOT,"%.2f MiB",wasted/1048576.0)).append(")\n");
+                    int shown=0;
+                    for(var same:duplicateGroups){
+                        if(shown++>=12)break;
+                        out.append("  [").append(same.get(0).bytes()).append(" B] ").append(same.stream().map(YHostedDocumentTree.Item::name).collect(java.util.stream.Collectors.joining(", "))).append("\n");
+                    }
+                }
+                String report=out.toString();
+                status.post(()->{
+                    if(!active.get())return;
+                    status.setText("");
+                    ui.dialog(duplicates?(zh?"重复文件检测":"Duplicate files"):(cleanup?(zh?"清理报告":"Cleanup report"):(zh?"目录分析":"Folder analysis")),report)
+                        .setPositiveButton(zh?"复制报告":"Copy report",(d,w)->{
+                            var clipboard=(android.content.ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YFiles report",report));
+                            status.setText(zh?"报告已复制":"Report copied");
+                        }).setNegativeButton(android.R.string.cancel,null).show();
+                });
+            }catch(Exception error){status.post(()->{if(active.get())status.setText(zh?"目录分析失败":"Folder analysis failed");});}
+            return null;
+        });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+    }
+    private void batchRename(Context context,YHostedViews ui,android.widget.TextView status,
+                             Uri treeUri,Uri parent,String prefix,String suffix,boolean numbering,boolean zh){
+        status.setText(zh?"正在批量重命名…":"Batch renaming…");
+        try{worker.submit(()->{
+            try{
+                var tree=services.openTree(context,treeUri);
+                var items=new ArrayList<YHostedDocumentTree.Item>();
+                for(var entry:tree.list(parent))if(!entry.directory()&&entry.supports(DocumentsContract.Document.FLAG_SUPPORTS_RENAME))items.add(entry);
+                var used=new HashSet<String>();
+                for(var entry:tree.list(parent))used.add(entry.name());
+                int renamed=0,index=1;
+                for(var item:items){
+                    String name=item.name();
+                    int dot=name.lastIndexOf('.');
+                    String base=dot>0?name.substring(0,dot):name;
+                    String ext=dot>0?name.substring(dot):"";
+                    String candidate=prefix+base+suffix+ext;
+                    if(numbering)candidate=prefix+(index++)+suffix+ext;
+                    if(candidate.equals(name)||candidate.isEmpty()||candidate.length()>240||candidate.contains("/")||candidate.contains("\\"))continue;
+                    if(used.contains(candidate))continue;
+                    tree.rename(item,candidate);
+                    used.remove(name);used.add(candidate);renamed++;
+                }
+                final int count=renamed;
+                status.post(()->{if(active.get())status.setText(zh?("已重命名 "+count+" 个文件"):("Renamed "+count+" files"));});
+            }catch(Exception error){status.post(()->{if(active.get())status.setText(zh?"批量重命名失败":"Batch rename failed");});}
+            return null;
+        });}catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+    }
+
     @Override public View createPage(Context context){
         boolean zh=context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui=new YHostedViews(context);
@@ -849,6 +1090,15 @@ public final class FilePlugin implements YHostedPlugin {
             choices.add(props);
             String extract=zh?"解压 ZIP":"Extract ZIP";
             String browse=zh?"浏览 ZIP":"Browse ZIP";
+            String shaAction=zh?"SHA-256 校验":"SHA-256";
+            String textPreview=zh?"文本预览":"Text preview";
+            String textEdit=zh?"编辑文本":"Edit text";
+            String hexPreview=zh?"十六进制预览":"Hex preview";
+            if(!item.directory()){
+                choices.add(shaAction);choices.add(textPreview);
+                if(item.bytes()>=0&&item.bytes()<=128*1024)choices.add(textEdit);
+                choices.add(hexPreview);
+            }
             if(!item.directory()&&("application/zip".equals(item.mime())||
                 item.name().toLowerCase(Locale.ROOT).endsWith(".zip"))){
                 choices.add(browse);
@@ -859,7 +1109,15 @@ public final class FilePlugin implements YHostedPlugin {
             if(choices.isEmpty())return false;
             ui.dialog(item.name(),"").setMessage(null).setItems(choices.toArray(new String[0]),(d,w)->{
                 String action=choices.get(w);
-                if (action.equals(browse)) {
+                if(action.equals(shaAction)){
+                    if(state.tree!=null)showSha256(context,ui,status,state.tree,item,zh);
+                } else if(action.equals(textPreview)){
+                    showTextPreview(context,ui,status,item,false,zh);
+                } else if(action.equals(textEdit)){
+                    showTextPreview(context,ui,status,item,true,zh);
+                } else if(action.equals(hexPreview)){
+                    showHexPreview(context,ui,status,item,zh);
+                } else if (action.equals(browse)) {
                     Uri sourceParent=state.path.peekLast();
                     if(sourceParent!=null&&state.tree!=null)browseZip(context,ui,page,status,state.tree,sourceParent,item,zh);
                 } else if (action.equals(zip) || action.equals(extract)) {
@@ -911,6 +1169,38 @@ public final class FilePlugin implements YHostedPlugin {
                 }
             }).show();return true;
         });
+        var toolsPage=ui.page();
+        var toolsCard=ui.card(toolsPage);
+        toolsCard.addView(ui.label(zh?"文件工具":"File tools"));
+        toolsCard.addView(ui.summary(zh?"对当前文件夹执行目录分析、重复文件检测、清理报告与批量重命名。扫描最多 8000 个文件，重复检测最多计算 1200 个文件哈希。":"Analyze the current folder, detect duplicates, build a cleanup report and batch rename. Scans up to 8000 files; duplicate hashing is capped at 1200 files."));
+        toolsCard.addView(ui.button(zh?"分析当前文件夹":"Analyze current folder",()->{
+            if(state.tree==null||state.path.peekLast()==null){status.setText(zh?"请先选择文件夹":"Choose a folder first");return;}
+            analyzeDirectory(context,ui,status,state.tree,state.path.peekLast(),null,false,false,zh);
+        }));
+        toolsCard.addView(ui.button(zh?"检测重复文件":"Detect duplicate files",()->{
+            if(state.tree==null||state.path.peekLast()==null){status.setText(zh?"请先选择文件夹":"Choose a folder first");return;}
+            analyzeDirectory(context,ui,status,state.tree,state.path.peekLast(),null,true,false,zh);
+        }));
+        toolsCard.addView(ui.button(zh?"生成清理报告":"Build cleanup report",()->{
+            if(state.tree==null||state.path.peekLast()==null){status.setText(zh?"请先选择文件夹":"Choose a folder first");return;}
+            analyzeDirectory(context,ui,status,state.tree,state.path.peekLast(),null,false,true,zh);
+        }));
+        var renamePrefix=ui.search(zh?"重命名前缀（可空）":"Rename prefix (optional)");
+        var renameSuffix=ui.search(zh?"重命名后缀（可空）":"Rename suffix (optional)");
+        var renameNumbering=ui.switchControl(zh?"使用递增编号命名（prefix+序号+suffix）":"Use sequential numbering (prefix+index+suffix)",true);
+        toolsCard.addView(ui.label(zh?"批量重命名当前文件夹中的文件":"Batch rename files in current folder"));
+        toolsCard.addView(renamePrefix);toolsCard.addView(renameSuffix);toolsCard.addView(renameNumbering);
+        toolsCard.addView(ui.button(zh?"执行批量重命名":"Run batch rename",()->{
+            if(state.tree==null||state.path.peekLast()==null){status.setText(zh?"请先选择文件夹":"Choose a folder first");return;}
+            String prefix=renamePrefix.getText().toString().trim(),suffix=renameSuffix.getText().toString().trim();
+            if(prefix.length()>80||suffix.length()>80||prefix.contains("/")||prefix.contains("\\")||suffix.contains("/")||suffix.contains("\\")){
+                status.setText(zh?"前缀或后缀无效":"Invalid prefix or suffix");return;
+            }
+            ui.dialog(zh?"确认批量重命名":"Confirm batch rename",zh?"将重命名当前文件夹中支持重命名的文件，跳过名称冲突。":"Renames renamable files in the current folder and skips conflicts.")
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->batchRename(context,ui,status,state.tree,state.path.peekLast(),prefix,suffix,renameNumbering.isChecked(),zh)).show();
+        }));
+        toolsCard.addView(ui.button(zh?"返回文件页":"Back to files",()->{}));
         var pickerPage=ui.page();
         var pickerCard=ui.card(pickerPage);
         pickerCard.addView(ui.label(zh?"系统文件选择器增强（目标应用）":"System file picker enhancement (target apps)"));
@@ -963,7 +1253,7 @@ public final class FilePlugin implements YHostedPlugin {
         String saved=config.snapshot().values().text("tree","");
         if(!saved.isEmpty())state.tree=Uri.parse(saved);
         page.post(state::load);
-        return ui.paged(zh?List.of("文件","选择器增强"):List.of("Files","Picker"),
-            List.of(page, ui.scroll(pickerPage)));
+        return ui.paged(zh?List.of("文件","工具","选择器增强"):List.of("Files","Tools","Picker"),
+            List.of(page, ui.scroll(toolsPage), ui.scroll(pickerPage)));
     }
 }

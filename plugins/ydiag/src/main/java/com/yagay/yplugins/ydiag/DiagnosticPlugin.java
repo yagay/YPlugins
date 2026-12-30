@@ -56,6 +56,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         defaults.put("process",true);defaults.put("exit_info",true);defaults.put("anr",true);
         defaults.put("tombstone",true);defaults.put("memory",false);defaults.put("selinux",false);
         defaults.put("kernel",false);defaults.put("lsposed_status",true);
+        defaults.put("binder",false);defaults.put("perfetto",false);defaults.put("root_module",false);
+        defaults.put("lsposed_log",false);defaults.put("native",false);defaults.put("deepActivationMode","auto");
         return defaults;
     }
     @Override public void bindResources(YHostedPluginResources resources){pluginResources=resources;}
@@ -131,7 +133,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
             "network",Boolean.toString(values.flag("network",false)),"file_io",Boolean.toString(values.flag("file_io",false)),
             "method_trace",Boolean.toString(values.flag("method_trace",false)),
             "stack_trace",Boolean.toString(values.flag("stack_trace",false)),
-            "hook_health",Boolean.toString(values.flag("hook_health",false)));
+            "hook_health",Boolean.toString(values.flag("hook_health",false)),
+            "deep_activation",values.text("deepActivationMode","auto"));
         var out=new ArrayList<YHostedTargetSpec>();
         for(String process:parseTargets(values.text("targets",""))){
             String pkg=process.split(":",2)[0];
@@ -167,6 +170,11 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         var methodTrace=ui.switchControl(zh?"全量方法追踪（含以上全部事件）":"Full method trace (all events above)",values.flag("method_trace",false));
         var stackTrace=ui.switchControl(zh?"堆栈采样（仅事件码）":"Stack sampling (event code only)",values.flag("stack_trace",false));
         var hookHealth=ui.switchControl(zh?"Hook 健康计数（推荐）":"Hook health counters (recommended)",values.flag("hook_health",false));
+        var deepModes=List.of("auto","manual","root_only");
+        var deepPicker=ui.choices(zh?List.of("深层 Hook 激活：自动","深层 Hook 激活：手动","深层 Hook 激活：仅 Root"):List.of("Deep hook activation: auto","Deep hook activation: manual","Deep hook activation: root only"));
+        deepPicker.setSelection(Math.max(0,deepModes.indexOf(values.text("deepActivationMode","auto"))));
+        targetCard.addView(ui.label(zh?"深层 Hook 激活模式":"Deep hook activation mode"));
+        targetCard.addView(deepPicker);
         targetCard.addView(ui.summary(zh?"目标进程只上报短事件码，不传输 URL、文件路径、堆栈或用户内容。":"Target processes emit short event codes only; URLs, paths, stack frames and user content never leave the target."));
         targetCard.addView(targets);
         targetCard.addView(ui.secondaryButton(zh?"从已安装应用选择":"Pick installed app",()->{
@@ -215,7 +223,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
             }catch(IllegalArgumentException e){saved.setText(zh?"包名或进程无效":"Invalid package or process");return;}
             var changes=Map.of("targets",normalized,"lifecycle",lifecycle.isChecked(),"intent",intent.isChecked(),"webview",webview.isChecked(),
                 "network",network.isChecked(),"file_io",fileIo.isChecked(),"method_trace",methodTrace.isChecked(),
-                "stack_trace",stackTrace.isChecked(),"hook_health",hookHealth.isChecked());
+                "stack_trace",stackTrace.isChecked(),"hook_health",hookHealth.isChecked(),
+                "deepActivationMode",deepModes.get(Math.max(0,deepPicker.getSelectedItemPosition())));
             try{tasks.submit(()->{
                 try{
                     var current=settings.refresh();
@@ -248,8 +257,14 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         var evSel=ui.switchControl(zh?"SELinux AVC 拒绝":"SELinux AVC denials",values.flag("selinux",false));
         var evKern=ui.switchControl(zh?"内核 dmesg 末尾":"Kernel dmesg tail",values.flag("kernel",false));
         var evLsp=ui.switchControl(zh?"LSPosed 状态（推荐）":"LSPosed status (recommended)",values.flag("lsposed_status",true));
+        var evBinder=ui.switchControl(zh?"Binder 调用统计":"Binder call stats",values.flag("binder",false));
+        var evPerfetto=ui.switchControl(zh?"Perfetto 宿主采集（8 秒）":"Perfetto host capture (8s)",values.flag("perfetto",false));
+        var evRootMod=ui.switchControl(zh?"Root 模块日志":"Root module logs",values.flag("root_module",false));
+        var evLspLog=ui.switchControl(zh?"LSPosed 日志":"LSPosed logs",values.flag("lsposed_log",false));
+        var evNative=ui.switchControl(zh?"原生崩溃 tombstone 摘要":"Native tombstone summary",values.flag("native",false));
         analysisCard.addView(evProcess);analysisCard.addView(evExit);analysisCard.addView(evAnr);analysisCard.addView(evTomb);
         analysisCard.addView(evMem);analysisCard.addView(evSel);analysisCard.addView(evKern);analysisCard.addView(evLsp);
+        analysisCard.addView(evBinder);analysisCard.addView(evPerfetto);analysisCard.addView(evRootMod);analysisCard.addView(evLspLog);analysisCard.addView(evNative);
         var optionSwitches=new java.util.LinkedHashMap<String,Switch>();
         optionSwitches.put("logcat",logcat);optionSwitches.put("crash",crash);optionSwitches.put("events",events);
         optionSwitches.put("lifecycle",lifecycle);optionSwitches.put("intent",intent);optionSwitches.put("webview",webview);
@@ -258,15 +273,17 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         optionSwitches.put("process",evProcess);optionSwitches.put("exit_info",evExit);optionSwitches.put("anr",evAnr);
         optionSwitches.put("tombstone",evTomb);optionSwitches.put("memory",evMem);optionSwitches.put("selinux",evSel);
         optionSwitches.put("kernel",evKern);optionSwitches.put("lsposed_status",evLsp);
+        optionSwitches.put("binder",evBinder);optionSwitches.put("perfetto",evPerfetto);optionSwitches.put("root_module",evRootMod);
+        optionSwitches.put("lsposed_log",evLspLog);optionSwitches.put("native",evNative);
         analysisCard.addView(ui.secondaryButton(zh?"应用预设":"Apply preset",()->{
             final String[][] presets={
                 {zh?"快速排查（推荐）":"Quick (recommended)","logcat,crash,exit_info,anr,process,lsposed_status,hook_health,tombstone"},
-                {zh?"崩溃排查":"Crash investigation","logcat,crash,exit_info,anr,process,tombstone,lsposed_status"},
-                {zh?"Hook 排查":"Hook investigation","logcat,process,lsposed_status,hook_health,lifecycle,intent"},
+                {zh?"崩溃排查":"Crash investigation","logcat,crash,exit_info,anr,process,tombstone,native,lsposed_status"},
+                {zh?"Hook 排查":"Hook investigation","logcat,process,lsposed_status,hook_health,lifecycle,intent,lsposed_log"},
                 {zh?"WebView 排查":"WebView investigation","logcat,crash,exit_info,process,lsposed_status,hook_health,lifecycle,intent,webview,network"},
-                {zh?"卡顿冻结":"Freeze investigation","logcat,anr,exit_info,process,memory"},
-                {zh?"Root 排查":"Root investigation","logcat,crash,exit_info,process,kernel,selinux,lsposed_status"},
-                {zh?"完整采集":"Everything","logcat,crash,events,lifecycle,intent,webview,network,file_io,method_trace,stack_trace,hook_health,process,exit_info,anr,tombstone,memory,selinux,kernel,lsposed_status"},
+                {zh?"卡顿冻结":"Freeze investigation","logcat,anr,exit_info,process,memory,perfetto,binder"},
+                {zh?"Root 排查":"Root investigation","logcat,crash,exit_info,process,kernel,selinux,root_module,lsposed_log,lsposed_status"},
+                {zh?"完整采集":"Everything","logcat,crash,events,lifecycle,intent,webview,network,file_io,method_trace,stack_trace,hook_health,process,exit_info,anr,tombstone,native,memory,selinux,kernel,binder,perfetto,root_module,lsposed_log,lsposed_status"},
                 {zh?"全部关闭":"Disable all",""}
             };
             String[] names=new String[presets.length];
@@ -314,7 +331,9 @@ public final class DiagnosticPlugin implements YHostedPlugin {
             final boolean wantLogcat=logcat.isChecked(),wantCrash=crash.isChecked(),wantEvents=events.isChecked();
             final boolean wantProcess=evProcess.isChecked(),wantExit=evExit.isChecked(),wantAnr=evAnr.isChecked(),
                 wantTomb=evTomb.isChecked(),wantMem=evMem.isChecked(),wantSel=evSel.isChecked(),
-                wantKern=evKern.isChecked(),wantLsp=evLsp.isChecked();
+                wantKern=evKern.isChecked(),wantLsp=evLsp.isChecked(),wantBinder=evBinder.isChecked(),
+                wantPerfetto=evPerfetto.isChecked(),wantRootMod=evRootMod.isChecked(),
+                wantLspLog=evLspLog.isChecked(),wantNative=evNative.isChecked();
             try{
                 tasks.submit(()->{
                     try{
@@ -322,7 +341,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                         var processes=LogcatCollector.processes(services);
                         var lines=LogcatCollector.collect(services,wantLogcat,wantCrash,wantEvents,4000);
                         var collectedEvidence=DiagnosticEvidence.collect(services,targetList,true,
-                            wantProcess,wantExit,wantAnr,wantTomb,wantMem,wantSel,wantKern,wantLsp);
+                            wantProcess,wantExit,wantAnr,wantTomb,wantMem,wantSel,wantKern,wantLsp,
+                            wantBinder,wantPerfetto,wantRootMod,wantLspLog,wantNative);
                         var found=new ArrayList<IssueDetector.Issue>();
                         var tl=new ArrayList<String>();
                         var raw=new ArrayList<String>();
@@ -451,8 +471,11 @@ public final class DiagnosticPlugin implements YHostedPlugin {
                             tasks.submit(()->{
                                 try{
                                     long now=System.currentTimeMillis();
+                                    var enabledOptions=new ArrayList<String>();
+                                    var optValues=settings.snapshot().values();
+                                    for(String key:List.of("logcat","crash","events","process","exit_info","anr","tombstone","native","memory","selinux","kernel","lsposed_status","binder","perfetto","root_module","lsposed_log","hook_health","lifecycle","intent","webview","network","file_io","method_trace","stack_trace")) if(optValues.flag(key,false)) enabledOptions.add(key);
                                     byte[] zip=DiagnosticArchive.build(sessionStart>0?sessionStart:now,now,targetsCopy,marksCopy,
-                                        rootOk,issuesCopy,timelineCopy,rawCopy,snapshotCopy,reportCopy,IssueSummary.summarize(rawCopy),evidenceCopy);
+                                        rootOk,issuesCopy,timelineCopy,rawCopy,snapshotCopy,reportCopy,IssueSummary.summarize(rawCopy),evidenceCopy,enabledOptions);
                                     writeDocument(selection.tree(),"application/zip","YDiag-"+now+".zip",zip);
                                     column.post(()->{if(active.get())issueStatus.setText(zh?"诊断包已保存":"Diagnostic package saved");});
                                 }catch(Exception error){

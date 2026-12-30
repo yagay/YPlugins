@@ -48,6 +48,9 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         schema.put("lockKeepAlive", true);
         schema.put("diagnostics", false);
         schema.put("diagnosticsStartedAt", 0L);
+        schema.put("autoReload", false);
+        schema.put("reloadSeq", 0L);
+        schema.put("lastError", "");
         config = services.config("yminiguard", schema);
         worker = new YTaskScope("yminiguard", 1, 8);
         applyMediaBridge();
@@ -126,6 +129,8 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         targetConfig.put("block.remove.kill", Boolean.toString(v.flag("blockRemoveKill", true)));
         targetConfig.put("oem.flexible", Boolean.toString(v.flag("oemFlexible", true)));
         targetConfig.put("lock.keep", Boolean.toString(v.flag("lockKeepAlive", true)));
+        targetConfig.put("auto.reload", Boolean.toString(v.flag("autoReload", false)));
+        targetConfig.put("reload.seq", Long.toString(v.longValue("reloadSeq", 0L)));
         return List.of(new YHostedTargetSpec("android", "system_server", MiniGuardTarget.class.getName(), targetConfig));
     }
 
@@ -164,6 +169,13 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         } catch (RuntimeException busy) {
             status.setText(zh ? "任务繁忙" : "Busy");
         }
+    }
+
+    private void saveLastError(String message) {
+        try {
+            var current = config.refresh();
+            config.patch(current.revision(), Map.of("lastError", message == null ? "" : message.substring(0, Math.min(500, message.length()))));
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -215,6 +227,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         var blockRemoveKill = ui.switchControl(zh ? "阻止划卡杀进程" : "Block swipe-remove kill", values.flag("blockRemoveKill", true));
         var oemFlexible = ui.switchControl(zh ? "OEM 小窗黑名单绕过" : "OEM flexible-window blacklist bypass", values.flag("oemFlexible", true));
         var lockKeepAlive = ui.switchControl(zh ? "锁屏保持前台/小窗可见" : "Keep foreground window alive on lock screen", values.flag("lockKeepAlive", true));
+        var autoReload = ui.switchControl(zh ? "配置变更自动热重载目标" : "Auto hot-reload target on config change", values.flag("autoReload", false));
         flags.addView(enabled);
         flags.addView(mediaBridge);
         flags.addView(importanceTop);
@@ -222,6 +235,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         flags.addView(blockRemoveKill);
         flags.addView(oemFlexible);
         flags.addView(lockKeepAlive);
+        flags.addView(autoReload);
         flags.addView(ui.summary(zh
                 ? "锁屏保持：屏幕休眠或锁屏时保留受保护应用的前台/小窗可见状态；媒体桥接只读取所选后台包的通知状态，不保存通知内容。"
                 : "Lock-screen keep-alive preserves the protected foreground/mini-window visibility while the screen sleeps or is locked. The media bridge only tracks notification state for selected background packages, never content."));
@@ -265,6 +279,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
             changes.put("blockRemoveKill", blockRemoveKill.isChecked());
             changes.put("oemFlexible", oemFlexible.isChecked());
             changes.put("lockKeepAlive", lockKeepAlive.isChecked());
+            changes.put("autoReload", autoReload.isChecked());
             changes.put("foreground", fg);
             changes.put("background", bg);
             changes.put("forceSupport", fs);
@@ -293,6 +308,21 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                 status.setText(zh ? "任务繁忙" : "Busy");
             }
         }));
+        actions.addView(ui.button(zh ? "重载目标配置（递增序列）" : "Reload target config (increment sequence)", () -> {
+            try {
+                worker.submit(() -> {
+                    try {
+                        var current = config.refresh();
+                        long next = current.values().longValue("reloadSeq", 0L) + 1L;
+                        config.patch(current.revision(), Map.of("reloadSeq", next));
+                        services.events().publish("yminiguard", YHostedTargetContext.REFRESH_TOPIC, "reload");
+                        note((zh ? "重载目标配置序列 " : "Reload target sequence ") + next);
+                        page.post(() -> status.setText((zh ? "已递增重载序列：" : "Reload sequence incremented: ") + next));
+                    } catch (Exception error) { page.post(() -> status.setText(zh ? "重载失败" : "Reload failed")); }
+                    return null;
+                });
+            } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
         actions.addView(ui.button(zh ? "复制配置 JSON" : "Copy config JSON", () -> {
             try {
                 var snapshot = config.snapshot().values().snapshot();
@@ -319,6 +349,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                         blockRemoveKill.setChecked(imported.optBoolean("blockRemoveKill", blockRemoveKill.isChecked()));
                         oemFlexible.setChecked(imported.optBoolean("oemFlexible", oemFlexible.isChecked()));
                         lockKeepAlive.setChecked(imported.optBoolean("lockKeepAlive", lockKeepAlive.isChecked()));
+                        autoReload.setChecked(imported.optBoolean("autoReload", autoReload.isChecked()));
                         foreground.setText(normalizePackages(imported.optString("foreground", foreground.getText().toString())));
                         background.setText(normalizePackages(imported.optString("background", background.getText().toString())));
                         forceSupport.setText(normalizePackages(imported.optString("forceSupport", forceSupport.getText().toString())));
@@ -343,6 +374,85 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         renderMedia.run();
         mediaCard.addView(mediaSummary);
         mediaCard.addView(ui.button(zh ? "刷新媒体观察" : "Refresh media observation", () -> { refreshStatus.run(); renderMedia.run(); }));
+        mediaCard.addView(ui.label(zh ? "活跃媒体会话" : "Active media sessions"));
+        var mediaSessionSummary = ui.summary(zh ? "点击刷新读取系统活跃媒体会话" : "Refresh to read active system media sessions");
+        var mediaSessionList = ui.list();
+        var mediaControllers = new ArrayList<android.media.session.MediaController>();
+        Runnable refreshSessions = () -> {
+            mediaControllers.clear();
+            var labels = new ArrayList<String>();
+            try {
+                var manager = (android.media.session.MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+                if (manager == null) throw new IllegalStateException("no manager");
+                var active = manager.getActiveSessions(null);
+                for (var controller : active) {
+                    if (controller == null) continue;
+                    mediaControllers.add(controller);
+                    String title = "—", artist = "—", state = "—";
+                    var metadata = controller.getMetadata();
+                    if (metadata != null) {
+                        title = metadata.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+                        if (title == null || title.isBlank()) title = metadata.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+                        artist = metadata.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+                        if (artist == null || artist.isBlank()) artist = metadata.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+                    }
+                    var playback = controller.getPlaybackState();
+                    if (playback != null) state = switch (playback.getState()) {
+                        case android.media.session.PlaybackState.STATE_PLAYING -> zh ? "播放中" : "playing";
+                        case android.media.session.PlaybackState.STATE_PAUSED -> zh ? "已暂停" : "paused";
+                        case android.media.session.PlaybackState.STATE_BUFFERING -> zh ? "缓冲中" : "buffering";
+                        case android.media.session.PlaybackState.STATE_STOPPED -> zh ? "已停止" : "stopped";
+                        default -> "state " + playback.getState();
+                    };
+                    labels.add((title == null || title.isBlank() ? controller.getPackageName() : title) + " — " + (artist == null || artist.isBlank() ? "—" : artist)
+                        + "\n" + controller.getPackageName() + " · " + state);
+                }
+                if (labels.isEmpty()) mediaSessionSummary.setText(zh ? "当前没有活跃媒体会话" : "No active media sessions");
+                else mediaSessionSummary.setText((zh ? "活跃媒体会话：" : "Active media sessions: ") + labels.size());
+            } catch (SecurityException denied) {
+                mediaSessionSummary.setText(zh ? "无法读取媒体会话：需要通知监听权限或媒体控制权限" : "Media sessions unavailable: notification listener or media control permission required");
+            } catch (Exception error) {
+                mediaSessionSummary.setText((zh ? "读取媒体会话失败：" : "Media session read failed: ") + error.getClass().getSimpleName());
+            }
+            ui.setRows(mediaSessionList, labels.isEmpty() ? List.of(zh ? "（无）" : "(none)") : labels);
+        };
+        mediaCard.addView(ui.button(zh ? "刷新媒体会话" : "Refresh media sessions", refreshSessions));
+        mediaCard.addView(mediaSessionSummary);
+        mediaCard.addView(mediaSessionList);
+        mediaSessionList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= mediaControllers.size()) return;
+            var controller = mediaControllers.get(position);
+            String title = "—", artist = "—";
+            var metadata = controller.getMetadata();
+            if (metadata != null) {
+                title = metadata.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+                artist = metadata.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+            }
+            String info = controller.getPackageName() + "\n" + (title == null ? "—" : title) + " — " + (artist == null ? "—" : artist);
+            String[] controls = zh ? new String[]{"播放", "暂停", "上一曲", "下一曲", "停止", "复制会话信息"} : new String[]{"Play", "Pause", "Previous", "Next", "Stop", "Copy session info"};
+            ui.dialog(zh ? "媒体控制" : "Media control", info).setMessage(null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setItems(controls, (dialog, which) -> {
+                    try {
+                        switch (which) {
+                            case 0 -> controller.getTransportControls().play();
+                            case 1 -> controller.getTransportControls().pause();
+                            case 2 -> controller.getTransportControls().skipToPrevious();
+                            case 3 -> controller.getTransportControls().skipToNext();
+                            case 4 -> controller.getTransportControls().stop();
+                            default -> {
+                                var clipboard = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YMiniGuard media", info));
+                                status.setText(zh ? "已复制媒体会话信息" : "Media session info copied");
+                            }
+                        }
+                        note((zh ? "媒体控制：" : "Media control: ") + controls[which] + " · " + controller.getPackageName());
+                    } catch (Exception error) {
+                        status.setText(zh ? "媒体控制失败" : "Media control failed");
+                        saveLastError("media control: " + error.getClass().getSimpleName());
+                    }
+                }).show();
+        });
 
         var diagCard = ui.card(diagPage);
         diagCard.addView(ui.label(zh ? "诊断采集" : "Diagnostics capture"));
@@ -359,7 +469,8 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                 + (on && started > 0 ? (zh ? " · 开始于 " : " · started ") + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(started)) : "")
                 + "\n" + (zh ? "Root：" : "Root: ") + services.permissions().root()
                 + (zh ? " · 通知监听：" : " · Listener: ") + (services.notificationListenerAuthorized() ? (zh ? "已授权" : "authorized") : (zh ? "未授权" : "not authorized"))
-                + (zh ? " · 活跃媒体包：" : " · Active media: ") + observed.size());
+                + (zh ? " · 活跃媒体包：" : " · Active media: ") + observed.size()
+                + (v.text("lastError", "").isBlank() ? "" : "\n" + (zh ? "最近错误：" : "Last error: ") + v.text("lastError", "")));
         };
         renderDiag.run();
         diagCard.addView(diagStatus);
@@ -436,6 +547,98 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         hostCard.addView(hostStatus);
         var auditPkg = ui.search(zh ? "要审计的包名（默认首个后台包）" : "Package to audit (defaults to first background package)");
         hostCard.addView(auditPkg);
+        diagCard.addView(ui.button(zh ? "导出诊断 ZIP" : "Export diagnostics ZIP", () -> {
+            if (!services.capabilityGranted("documents")) {
+                status.setText(zh ? "请在 YPlugs 为 YMiniGuard 授权文件夹访问" : "Grant YMiniGuard folder access in YPlugs");
+                return;
+            }
+            cancelExport();
+            try {
+                synchronized (this) {
+                    pendingExport = services.requestTree(selection -> {
+                        cancelExport();
+                        if (selection.tree() == null || !selection.writable()) {
+                            status.setText(zh ? "目录没有写权限" : "Folder write access unavailable");
+                            return;
+                        }
+                        try {
+                            worker.submit(() -> {
+                                try {
+                                    var buffer = new java.io.ByteArrayOutputStream();
+                                    try (var zip = new java.util.zip.ZipOutputStream(buffer)) {
+                                        zip.putNextEntry(new java.util.zip.ZipEntry("config.json"));
+                                        zip.write(new org.json.JSONObject(config.snapshot().values().snapshot()).toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        zip.closeEntry();
+                                        zip.putNextEntry(new java.util.zip.ZipEntry("permissions.txt"));
+                                        zip.write((services.permissions().toString() + "\nlistener=" + services.notificationListenerAuthorized()
+                                            + "\nmediaBridge=" + (mediaFeed != null)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        zip.closeEntry();
+                                        zip.putNextEntry(new java.util.zip.ZipEntry("recent-operations.txt"));
+                                        synchronized (recent) { zip.write(String.join("\n", recent).getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+                                        zip.closeEntry();
+                                        if ("authorized".equals(services.permissions().root())) {
+                                            var result = services.runRoot(
+                                                "echo '=== processes ==='; ps -A -o PID,PPID,UID,RSS,NAME | grep -E 'media|audio|system_server|android' | head -n 80; " +
+                                                "echo '=== media sessions ==='; dumpsys media_session 2>/dev/null | head -n 220; " +
+                                                "echo '=== audio ==='; dumpsys audio 2>/dev/null | head -n 160; " +
+                                                "echo '=== logcat ==='; logcat -d -t 300 2>/dev/null | grep -iE 'miniguard|media|audio|ActivityManager' | tail -n 120",
+                                                25, 128 * 1024, false);
+                                            zip.putNextEntry(new java.util.zip.ZipEntry("host-root-diagnostics.txt"));
+                                            zip.write((result.ok() ? result.output() : "status=" + result.status()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                            zip.closeEntry();
+                                        }
+                                    }
+                                    var root = services.openTree(application, selection.tree()).root();
+                                    var resolver = application.getContentResolver();
+                                    if (resolver.getPersistedUriPermissions().stream().noneMatch(grant -> selection.tree().equals(grant.getUri()) && grant.isWritePermission()))
+                                        throw new java.io.IOException("write grant unavailable");
+                                    var document = android.provider.DocumentsContract.createDocument(resolver, root, "application/zip", "YMiniGuard-diagnostics-" + System.currentTimeMillis() + ".zip");
+                                    if (document == null) throw new java.io.IOException("document unavailable");
+                                    try (var out = resolver.openOutputStream(document, "w")) {
+                                        if (out == null) throw new java.io.IOException("stream unavailable");
+                                        out.write(buffer.toByteArray());
+                                    }
+                                    note(zh ? "导出诊断 ZIP" : "Exported diagnostics ZIP");
+                                    page.post(() -> { status.setText(zh ? "诊断 ZIP 已导出" : "Diagnostics ZIP exported"); renderDiag.run(); });
+                                } catch (Exception error) {
+                                    saveLastError("export zip: " + error.getClass().getSimpleName());
+                                    page.post(() -> { status.setText(zh ? "导出失败" : "Export failed"); renderDiag.run(); });
+                                }
+                                return null;
+                            });
+                        } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+                    });
+                }
+            } catch (RuntimeException error) {
+                status.setText(zh ? "请在 YPlugs 为 YMiniGuard 授权文件夹访问" : "Grant YMiniGuard folder access in YPlugs");
+            }
+        }));
+        diagCard.addView(ui.button(zh ? "清除最近错误记录" : "Clear last error", () -> {
+            try {
+                worker.submit(() -> { saveLastError(""); page.post(() -> { renderDiag.run(); status.setText(zh ? "已清除错误记录" : "Last error cleared"); }); return null; });
+            } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
+        hostCard.addView(ui.button(zh ? "运行宿主媒体/进程诊断" : "Run host media/process diagnostics", () -> {
+            hostStatus.setText(zh ? "正在采集宿主诊断…" : "Collecting host diagnostics…");
+            try {
+                worker.submit(() -> {
+                    var out = new StringBuilder();
+                    try {
+                        var result = services.runRoot(
+                            "echo '=== media_session ==='; dumpsys media_session 2>/dev/null | head -n 200; " +
+                            "echo '=== audio ==='; dumpsys audio 2>/dev/null | head -n 140; " +
+                            "echo '=== processes ==='; ps -A -o PID,PPID,UID,RSS,NAME | grep -iE 'media|audio' | head -n 60",
+                            20, 96 * 1024, false);
+                        out.append(result.ok() ? result.output() : ("status=" + result.status() + "\n"));
+                    } catch (RuntimeException error) {
+                        out.append("collector failed: ").append(error.getClass().getSimpleName()).append("\n");
+                    }
+                    final String summary = out.substring(0, Math.min(out.length(), 6000));
+                    page.post(() -> { hostStatus.setText(summary); note(zh ? "运行宿主媒体诊断" : "Ran host media diagnostics"); });
+                    return null;
+                });
+            } catch (RuntimeException busy) { hostStatus.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
         hostCard.addView(ui.button(zh ? "审计指定包名" : "Audit package", () -> {
             String pkg = auditPkg.getText().toString().trim();
             if (pkg.isEmpty()) pkg = background.getText().toString().trim().split("[,\\s]+")[0];

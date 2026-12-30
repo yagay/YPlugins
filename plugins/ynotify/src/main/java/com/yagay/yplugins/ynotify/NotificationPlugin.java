@@ -290,9 +290,9 @@ public final class NotificationPlugin implements YHostedPlugin {
             int requestedPage=historyPage.get();
             try{worker.submit(()->{
                 try{
-                    var result=history.latest(q,pkg,requestedPage,sinceMs,eventFilter);
+                    var result=history.latest(q,pkg,requestedPage,sinceMs,eventFilter,kind);
                     var summary=history.appSummary(12);
-                    var filtered=result.stream().filter(row->NotificationKind.matches(kind,row.kind())).collect(java.util.stream.Collectors.toList());
+                    var filtered=result;
                     long total=history.count();
                     long[] range=history.range();
                     var kinds=history.kindCounts();
@@ -325,6 +325,9 @@ public final class NotificationPlugin implements YHostedPlugin {
                         if(range[1]>0)diag.append(" · ").append(zh?"最早 ":"oldest ").append(format.format(new Date(range[0])))
                             .append(" · ").append(zh?"最新 ":"latest ").append(format.format(new Date(range[1])));
                         if(kindsText.length()>0)diag.append("\n").append(zh?"类型分布：":"Kinds: ").append(kindsText);
+                        diag.append("\n").append(zh?"数据库：":"Database: ").append(history.sizeBytes()/1024).append(" KiB")
+                            .append(" · ").append(zh?"全局搜索：":"Global search: ").append(q.isEmpty()&&"all".equals(kind)?(zh?"当前页":"page only"):(zh?"全库（最多 5000 条）":"all rows (max 5000)"))
+                            .append(" · ").append(zh?"采集丢弃：":"Capture drops: ").append(dropped.get());
                         diagnosticStatus.setText(diag.toString());
                         status.setText((services.notificationListenerAuthorized()?(zh?"通知权限已授权":"Listener authorized"):(zh?"通知权限未授权":"Listener not authorized"))+
                             " · "+(zh?"页 ":"Page ")+(requestedPage+1)+" · "+filtered.size()+" · "+(zh?"采集丢弃":"Capture drops")+": "+dropped.get());
@@ -448,6 +451,10 @@ public final class NotificationPlugin implements YHostedPlugin {
         historyControls.addView(ui.button(zh?"刷新 / 搜索":"Refresh / search",()->{historyPage.set(0);refresh.run();}));
         historyControls.addView(ui.button(zh?"上一页":"Previous page",()->{historyPage.updateAndGet(i->Math.max(0,i-1));refresh.run();}));
         historyControls.addView(ui.button(zh?"下一页":"Next page",()->{historyPage.updateAndGet(i->Math.min(100000,i+1));refresh.run();}));
+        historyControls.addView(ui.button(zh?"修复 / 压缩历史数据库":"Repair / compact history database",()->{
+            try{worker.submit(()->{String result=history.repair();page.post(()->{diagnosticStatus.setText(result);status.setText(zh?"数据库修复完成":"Database repair complete");refresh.run();});return null;});}
+            catch(RuntimeException busy){status.setText(zh?"任务繁忙":"Busy");}
+        }));
         historyControls.addView(ui.button(zh?"清空历史":"Clear history",()->ui.dialog(zh?"清空通知历史":"Clear notification history",zh?"此操作不可撤销。":"This cannot be undone.")
             .setPositiveButton(android.R.string.ok,(d,w)->{
                 try{worker.submit(()->{history.clear();historyPage.set(0);page.post(refresh);return null;});}catch(RuntimeException ignored){}
@@ -504,6 +511,9 @@ public final class NotificationPlugin implements YHostedPlugin {
             detail.append(zh?"时间：":"Time: ").append(format.format(new Date(row.time()))).append('\n');
             detail.append(zh?"应用：":"Package: ").append(row.pkg()).append('\n');
             detail.append(zh?"事件：":"Event: ").append(row.event()).append(" / ").append(row.category()).append(" / ").append(row.kind()).append('\n');
+            detail.append(zh?"发布：":"Posted: ").append(format.format(new Date(row.postedAt()))).append(" · ").append(zh?"常驻：":"Ongoing: ").append(row.ongoing()?"yes":"no").append('\n');
+            if(!row.channel().isEmpty())detail.append(zh?"渠道：":"Channel: ").append(row.channel()).append('\n');
+            if(!row.keyDigest().isEmpty())detail.append("Key: ").append(row.keyDigest().substring(0,Math.min(16,row.keyDigest().length()))).append("…\n");
             if(row.redacted())detail.append(zh?"正文：已隐藏（仅元数据）":"Content: redacted (metadata only)").append('\n');
             else detail.append('\n').append(row.title()).append('\n').append(row.text());
             ui.dialog(row.pkg(),detail.toString())

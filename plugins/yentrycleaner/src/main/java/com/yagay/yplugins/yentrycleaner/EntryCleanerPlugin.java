@@ -41,6 +41,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         schema.put("open", "");
         schema.put("browser", "");
         schema.put("text", "");
+        schema.put("contextRules", "");
         schema.put("disabledComponents", "");
         schema.put("lockedComponents", "");
         config = services.config("yentrycleaner", schema);
@@ -110,6 +111,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         targetConfig.put("list.open", v.text("open", ""));
         targetConfig.put("list.browser", v.text("browser", ""));
         targetConfig.put("list.text", v.text("text", ""));
+        targetConfig.put("context.rules", v.text("contextRules", ""));
         if (v.flag("stateGuard", false)) {
             List<String> keys = parseComponentKeys(v.text("disabledComponents", ""));
             targetConfig.put("guard.count", Integer.toString(Math.min(48, keys.size())));
@@ -217,6 +219,15 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         ruleCard.addView(browserInput);
         ruleCard.addView(ui.label(zh ? "文本处理（PROCESS_TEXT）" : "Text processing (PROCESS_TEXT)"));
         ruleCard.addView(textInput);
+        ruleCard.addView(ui.label(zh ? "上下文规则（浏览器域名 / MIME / 扩展名）" : "Context rules (browser host / MIME / extension)"));
+        ruleCard.addView(ui.summary(zh
+            ? "每行一条：类别|匹配|模式|包名列表。类别：browser/open/share/text；browser 匹配域名（含子域名），open/share/text 匹配 MIME 或 .扩展名；模式 hide/only/all。匹配时覆盖该类别默认规则。"
+            : "One per line: kind|match|mode|packages. Kinds: browser/open/share/text; browser matches host (and subdomains), open/share/text match MIME or .extension; mode hide/only/all. Overrides the kind rule when matched."));
+        var contextRulesInput = ui.search("browser|example.com|hide|com.example.browser");
+        contextRulesInput.setSingleLine(false);
+        contextRulesInput.setMinLines(3);
+        contextRulesInput.setText(values.text("contextRules", ""));
+        ruleCard.addView(contextRulesInput);
         ruleCard.addView(ui.button(zh ? "按类别扫描候选应用" : "Scan candidates by category", () -> {
             var categories = EntryComponentCatalog.categories();
             String[] labels = categories.stream().map(c -> zh ? c.titleZh() : c.titleEn()).toArray(String[]::new);
@@ -470,6 +481,30 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
             }).show();
         };
         compCard.addView(ui.button(zh ? "切换组件状态 (Root)" : "Toggle component state (Root)", applyComponent));
+        compCard.addView(ui.button(zh ? "重新应用禁用列表 (Root)" : "Reapply disabled list (Root)", () -> {
+            if (!"authorized".equals(services.permissions().root())) { status.setText(zh ? "请先在 YPlugs 授权 Root" : "Authorize Root in YPlugs first"); return; }
+            var keys = parseComponentKeysSafe(config.snapshot().values().text("disabledComponents", ""));
+            if (keys.isEmpty()) { status.setText(zh ? "禁用列表为空" : "Disabled list is empty"); return; }
+            status.setText(zh ? "正在重新应用…" : "Reapplying…");
+            try {
+                worker.submit(() -> {
+                    int ok = 0, failed = 0;
+                    for (String key : keys) {
+                        String[] parts = key.split("\\|", 3);
+                        if (parts.length != 3) { failed++; continue; }
+                        int uid;
+                        try { uid = Integer.parseInt(parts[0]); } catch (NumberFormatException bad) { failed++; continue; }
+                        if (!ComponentStatePolicy.valid(parts[1], parts[2], uid)) { failed++; continue; }
+                        var res = services.runRoot(ComponentStatePolicy.command(parts[1], parts[2], uid, false), 8, 8192, false);
+                        if (res.ok()) ok++; else failed++;
+                    }
+                    final int done = ok, bad = failed;
+                    note((zh ? "重新应用禁用列表 " : "Reapplied disabled list ") + done + "/" + keys.size());
+                    page.post(() -> { status.setText((zh ? "已重新应用 " : "Reapplied ") + done + (zh ? "，失败 " : ", failed ") + bad); refreshStatus.run(); });
+                    return null;
+                });
+            } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
 
         var actions = ui.card(compPage);
         actions.addView(ui.button(zh ? "保存配置" : "Save settings", () -> {
@@ -499,6 +534,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
             changes.put("open", openList);
             changes.put("browser", browserList);
             changes.put("text", textList);
+            changes.put("contextRules", contextRulesInput.getText().toString().trim());
             try {
                 worker.submit(() -> {
                     try {
@@ -541,6 +577,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                         openInput.setText(normalizeOrdered(imported.optString("open", openInput.getText().toString())));
                         browserInput.setText(normalizeOrdered(imported.optString("browser", browserInput.getText().toString())));
                         textInput.setText(normalizeOrdered(imported.optString("text", textInput.getText().toString())));
+                        contextRulesInput.setText(imported.optString("contextRules", contextRulesInput.getText().toString()));
                         int m = modeValues.indexOf(imported.optString("displayMode", "hide"));
                         if (m >= 0) mode.setSelection(m);
                         enabled.setChecked(imported.optBoolean("enabled", enabled.isChecked()));
@@ -637,6 +674,62 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                     return null;
                 });
             } catch (RuntimeException busy) { hostStatus.setText(zh ? "任务繁忙" : "Busy"); }
+        }));
+        hostCard.addView(ui.button(zh ? "导出诊断 ZIP" : "Export diagnostics ZIP", () -> {
+            if (!services.capabilityGranted("documents")) { hostStatus.setText(zh ? "请在 YPlugs 为 YEntryCleaner 授权文件夹访问" : "Grant YEntryCleaner folder access in YPlugs"); return; }
+            cancelExport();
+            try {
+                synchronized (this) {
+                    pendingExport = services.requestTree(selection -> {
+                        cancelExport();
+                        if (selection.tree() == null || !selection.writable()) { hostStatus.setText(zh ? "目录没有写权限" : "Folder write access unavailable"); return; }
+                        try {
+                            worker.submit(() -> {
+                                try {
+                                    var buffer = new java.io.ByteArrayOutputStream();
+                                    try (var zip = new java.util.zip.ZipOutputStream(buffer)) {
+                                        var snapshot = config.snapshot().values().snapshot();
+                                        var cfg = new JSONObject(snapshot);
+                                        cfg.put("exportedAt", System.currentTimeMillis());
+                                        cfg.put("recentOperations", new org.json.JSONArray(new ArrayList<>(recent)));
+                                        zip.putNextEntry(new java.util.zip.ZipEntry("config.json"));
+                                        zip.write(cfg.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        zip.closeEntry();
+                                        zip.putNextEntry(new java.util.zip.ZipEntry("recent-operations.txt"));
+                                        zip.write(String.join("\n", new ArrayList<>(recent)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        zip.closeEntry();
+                                        if ("authorized".equals(services.permissions().root())) {
+                                            var diag = services.runRoot(
+                                                "echo '=== LSPosed ==='; ls -ld /data/adb/lspd /data/adb/modules 2>/dev/null; " +
+                                                "for f in /data/adb/lspd/log/*.log; do [ -f \"$f\" ] || continue; echo; echo \"=== $f ===\"; tail -n 200 \"$f\"; done; " +
+                                                "echo; echo '=== package state ==='; pm list packages -d 2>/dev/null | head -n 100", 20, 96 * 1024, false);
+                                            zip.putNextEntry(new java.util.zip.ZipEntry("host-root-diagnostics.txt"));
+                                            zip.write((diag.ok() ? diag.output() : "status=" + diag.status()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                            zip.closeEntry();
+                                        }
+                                    }
+                                    byte[] bytes = buffer.toByteArray();
+                                    var root = services.openTree(application, selection.tree()).root();
+                                    var resolver = application.getContentResolver();
+                                    if (resolver.getPersistedUriPermissions().stream().noneMatch(grant -> selection.tree().equals(grant.getUri()) && grant.isWritePermission()))
+                                        throw new java.io.IOException("write grant unavailable");
+                                    var document = android.provider.DocumentsContract.createDocument(resolver, root, "application/zip", "YEntryCleaner-diagnostics-" + System.currentTimeMillis() + ".zip");
+                                    if (document == null) throw new java.io.IOException("document unavailable");
+                                    try (var out = resolver.openOutputStream(document, "w")) {
+                                        if (out == null) throw new java.io.IOException("stream unavailable");
+                                        out.write(bytes);
+                                    }
+                                    note(zh ? "导出诊断 ZIP" : "Exported diagnostics ZIP");
+                                    page.post(() -> hostStatus.setText(zh ? "诊断 ZIP 已导出" : "Diagnostics ZIP exported"));
+                                } catch (Exception error) {
+                                    page.post(() -> hostStatus.setText(zh ? "导出失败" : "Export failed"));
+                                }
+                                return null;
+                            });
+                        } catch (RuntimeException busy) { hostStatus.setText(zh ? "任务繁忙" : "Busy"); }
+                    });
+                }
+            } catch (RuntimeException error) { hostStatus.setText(zh ? "请在 YPlugs 为 YEntryCleaner 授权文件夹访问" : "Grant YEntryCleaner folder access in YPlugs"); }
         }));
         hostCard.addView(ui.button(zh ? "审计所有隐藏包名" : "Audit all hidden packages", () -> {
             var targets = normalizeSafe(packages.getText().toString());

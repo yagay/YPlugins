@@ -26,6 +26,14 @@ final class DiagnosticArchive {
                         List<IssueDetector.Issue> issues, List<String> timeline, List<String> logLines,
                         String processSnapshot, String hostReport, String issueSummary,
                         Map<String, String> evidence) throws IOException, JSONException {
+        return build(startedAt, endedAt, targets, marks, root, issues, timeline, logLines, processSnapshot,
+            hostReport, issueSummary, evidence, List.of());
+    }
+
+    static byte[] build(long startedAt, long endedAt, List<String> targets, List<Long> marks, boolean root,
+                        List<IssueDetector.Issue> issues, List<String> timeline, List<String> logLines,
+                        String processSnapshot, String hostReport, String issueSummary,
+                        Map<String, String> evidence, List<String> enabledOptions) throws IOException, JSONException {
         JSONObject summary = new JSONObject();
         summary.put("formatVersion", 2);
         summary.put("app", "YDiag");
@@ -46,6 +54,7 @@ final class DiagnosticArchive {
         JSONArray evidenceNames = new JSONArray();
         for (String name : evidence.keySet()) evidenceNames.put(name);
         summary.put("evidence", evidenceNames);
+        summary.put("enabledOptions", new JSONArray(enabledOptions));
 
         JSONArray issueJson = new JSONArray();
         StringBuilder diagnosis = new StringBuilder();

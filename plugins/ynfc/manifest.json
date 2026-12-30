@@ -1,8 +1,8 @@
 {
   "id": "ynfc",
   "name": "YNFC",
-  "version": "2.0.3",
-  "versionCode": 20003,
+  "version": "2.0.4",
+  "versionCode": 20004,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ynfc.NfcPlugin",
@@ -15,6 +15,11 @@
     {
       "id": "root",
       "purpose": "Delegate NFC controller status and explicit toggle to YPlugs host",
+      "required": false
+    },
+    {
+      "id": "documents",
+      "purpose": "Export access cards JSON and NFC diagnostics to a user-selected folder",
       "required": false
     }
   ]
