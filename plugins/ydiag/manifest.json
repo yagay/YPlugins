@@ -1,8 +1,8 @@
 {
   "id": "ydiag",
   "name": "YDiag",
-  "version": "2.0.7",
-  "versionCode": 20007,
+  "version": "2.0.8",
+  "versionCode": 20008,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ydiag.DiagnosticPlugin",

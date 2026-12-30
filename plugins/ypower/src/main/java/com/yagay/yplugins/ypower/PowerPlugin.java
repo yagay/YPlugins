@@ -29,9 +29,12 @@ public final class PowerPlugin implements YHostedPlugin {
         this.common = common;
         this.application = app;
         services = YHostedServices.forPlugin(common, access);
-        profiles = new YHostedTargetProfiles(services.config("ypower", YHostedTargetProfiles.schema()),
-                PowerTarget.class.getName(), app.getPackageName());
-        diagnosticsConfig = services.config("ypower.diagnostics", Map.of("active", false, "startedAt", 0L, "lastReport", ""));
+        var schema = new LinkedHashMap<String, Object>(YHostedTargetProfiles.schema());
+        schema.put("active", false);
+        schema.put("startedAt", 0L);
+        schema.put("lastReport", "");
+        diagnosticsConfig = services.config("ypower", schema);
+        profiles = new YHostedTargetProfiles(diagnosticsConfig, PowerTarget.class.getName(), app.getPackageName());
         worker = new YTaskScope("ypower", 1, 16);
         return () -> {
             synchronized (this) {
