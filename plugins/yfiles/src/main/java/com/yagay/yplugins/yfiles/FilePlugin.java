@@ -911,7 +911,8 @@ public final class FilePlugin implements YHostedPlugin {
                 }
             }).show();return true;
         });
-        var pickerCard=ui.card(page);
+        var pickerPage=ui.page();
+        var pickerCard=ui.card(pickerPage);
         pickerCard.addView(ui.label(zh?"系统文件选择器增强（目标应用）":"System file picker enhancement (target apps)"));
         pickerCard.addView(ui.summary(zh
             ?"为列出的目标应用注入 DocumentsUI 默认排序，并给 OPEN_DOCUMENT / GET_CONTENT / OPEN_DOCUMENT_TREE / CREATE_DOCUMENT 意图补充仅本地、多选与初始目录。失败保持系统原行为。"
@@ -961,6 +962,8 @@ public final class FilePlugin implements YHostedPlugin {
         });
         String saved=config.snapshot().values().text("tree","");
         if(!saved.isEmpty())state.tree=Uri.parse(saved);
-        page.post(state::load);return page;
+        page.post(state::load);
+        return ui.paged(zh?List.of("文件","选择器增强"):List.of("Files","Picker"),
+            List.of(page, ui.scroll(pickerPage)));
     }
 }

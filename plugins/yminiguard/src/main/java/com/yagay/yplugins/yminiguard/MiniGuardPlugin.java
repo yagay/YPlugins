@@ -171,6 +171,9 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui = new YHostedViews(context);
         var page = ui.page();
+        var listsPage = ui.page();
+        var diagPage = ui.page();
+        var hostPage = ui.page();
         var values = config.snapshot().values();
 
         var overview = ui.card(page);
@@ -223,7 +226,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                 ? "锁屏保持：屏幕休眠或锁屏时保留受保护应用的前台/小窗可见状态；媒体桥接只读取所选后台包的通知状态，不保存通知内容。"
                 : "Lock-screen keep-alive preserves the protected foreground/mini-window visibility while the screen sleeps or is locked. The media bridge only tracks notification state for selected background packages, never content."));
 
-        var lists = ui.card(page);
+        var lists = ui.card(listsPage);
         lists.addView(ui.label(zh ? "前台/小窗保活包名" : "Foreground / mini-window packages"));
         var foreground = ui.search(zh ? "逗号分隔包名" : "Comma-separated packages");
         foreground.setText(values.text("foreground", ""));
@@ -326,7 +329,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
                 }).show();
         }));
 
-        var mediaCard = ui.card(page);
+        var mediaCard = ui.card(listsPage);
         mediaCard.addView(ui.label(zh ? "媒体观察与通知桥接" : "Media observation & notification bridge"));
         var mediaSummary = ui.summary("");
         Runnable renderMedia = () -> {
@@ -341,7 +344,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         mediaCard.addView(mediaSummary);
         mediaCard.addView(ui.button(zh ? "刷新媒体观察" : "Refresh media observation", () -> { refreshStatus.run(); renderMedia.run(); }));
 
-        var diagCard = ui.card(page);
+        var diagCard = ui.card(diagPage);
         diagCard.addView(ui.label(zh ? "诊断采集" : "Diagnostics capture"));
         var diagnostics = ui.switchControl(zh ? "启用诊断会话" : "Enable diagnostics session", values.flag("diagnostics", false));
         diagCard.addView(diagnostics);
@@ -427,7 +430,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
             }
         }));
 
-        var hostCard = ui.card(page);
+        var hostCard = ui.card(hostPage);
         hostCard.addView(ui.label(zh ? "YPlugs 宿主进程审计" : "YPlugs host process audit"));
         var hostStatus = ui.summary(zh ? "通过宿主 Root 查询目标包的进程状态" : "Query target package process state through host Root");
         hostCard.addView(hostStatus);
@@ -496,7 +499,7 @@ public final class MiniGuardPlugin implements YHostedPlugin {
             } catch (RuntimeException busy) { hostStatus.setText(zh ? "任务繁忙" : "Busy"); }
         }));
 
-        var logCard = ui.card(page);
+        var logCard = ui.card(hostPage);
         logCard.addView(ui.label(zh ? "最近操作记录" : "Recent operations"));
         var logSummary = ui.summary(zh ? "暂无操作记录" : "No operations yet");
         Runnable renderLog = () -> {
@@ -507,6 +510,8 @@ public final class MiniGuardPlugin implements YHostedPlugin {
         logCard.addView(logSummary);
         logCard.addView(ui.button(zh ? "刷新操作记录" : "Refresh operations", renderLog));
         logCard.addView(ui.button(zh ? "清空操作记录" : "Clear operations", () -> { recent.clear(); renderLog.run(); }));
-        return ui.scroll(page);
+        return ui.paged(
+                zh ? List.of("概览", "应用与媒体", "诊断", "宿主与日志") : List.of("Overview", "Apps & media", "Diagnostics", "Host & logs"),
+                List.of(ui.scroll(page), ui.scroll(listsPage), ui.scroll(diagPage), ui.scroll(hostPage)));
     }
 }

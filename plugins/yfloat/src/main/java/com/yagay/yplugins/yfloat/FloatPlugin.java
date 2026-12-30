@@ -273,6 +273,9 @@ public final class FloatPlugin implements YHostedPlugin {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui = new YHostedViews(context);
         var page = ui.page();
+        var overlayPage = ui.page();
+        var ocrPage = ui.page();
+        var logPage = ui.page();
         var values = config.snapshot().values();
         var perms = services.permissions();
 
@@ -287,7 +290,7 @@ public final class FloatPlugin implements YHostedPlugin {
         overview.addView(ui.button(zh ? "打开悬浮窗权限设置" : "Open overlay permission settings", () -> openSettings(context, "overlay", status, zh)));
         overview.addView(ui.button(zh ? "打开无障碍设置（高层级悬浮窗）" : "Open accessibility settings", () -> openSettings(context, "accessibility", status, zh)));
 
-        var card = ui.card(page);
+        var card = ui.card(overlayPage);
         var highLayer = ui.switchControl(zh ? "优先高层级悬浮窗 (Accessibility)" : "Prefer high-layer overlay (Accessibility)", values.flag("highLayer", false));
         var edgeWake = ui.switchControl(zh ? "侧边唤醒条" : "Edge wake strips", values.flag("edgeWake", false));
         var secureCapture = ui.switchControl(zh ? "启用 FLAG_SECURE 截图策略入口" : "Enable FLAG_SECURE capture policy entry", values.flag("secureCapture", false));
@@ -324,7 +327,7 @@ public final class FloatPlugin implements YHostedPlugin {
         menuItemsPicker.setSelection(Math.max(0, menuItemsValues.indexOf(values.integer("menuMainItems", 6))));
         card.addView(menuItemsPicker);
 
-        var previewCard = ui.card(page);
+        var previewCard = ui.card(overlayPage);
         previewCard.addView(ui.label(zh ? "悬浮窗预览外观" : "Overlay preview appearance"));
         var sizeValues = List.of(36, 48, 64, 80);
         var sizeLabels = sizeValues.stream().map(n -> zh ? (n + " dp") : (n + " dp")).toList();
@@ -350,7 +353,7 @@ public final class FloatPlugin implements YHostedPlugin {
         previewCard.addView(ui.label(zh ? "垂直位置" : "Vertical position"));
         previewCard.addView(yPicker);
 
-        var actions = ui.card(page);
+        var actions = ui.card(overlayPage);
         actions.addView(ui.button(zh ? "切换悬浮窗测试预览" : "Toggle overlay test preview", () -> {
             synchronized (FloatPlugin.this) {
                 if (previewOverlay != null) {
@@ -430,7 +433,7 @@ public final class FloatPlugin implements YHostedPlugin {
         }));
         actions.addView(leaseStatus);
 
-        var resultCard = ui.card(page);
+        var resultCard = ui.card(ocrPage);
         resultCard.addView(ui.label(zh ? "OCR 结果与历史" : "OCR results & history"));
         var resultSummary = ui.summary("");
         var historyList = ui.list();
@@ -502,7 +505,7 @@ public final class FloatPlugin implements YHostedPlugin {
                     } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
                 }).show()));
 
-        var hostCard = ui.card(page);
+        var hostCard = ui.card(ocrPage);
         hostCard.addView(ui.label(zh ? "YPlugs 宿主 OCR 引擎" : "YPlugs host OCR engine"));
         var hostStatus = ui.summary(zh ? "OCR 识别引擎由 YPlugs 宿主提供" : "OCR engine is provided by the YPlugs host");
         hostCard.addView(hostStatus);
@@ -570,7 +573,7 @@ public final class FloatPlugin implements YHostedPlugin {
             } catch (RuntimeException error) { hostStatus.setText(zh ? "请选择 YPlugs 已授权文件夹" : "Grant a folder in YPlugs first"); }
         }));
 
-        var logCard = ui.card(page);
+        var logCard = ui.card(logPage);
         logCard.addView(ui.label(zh ? "最近操作记录" : "Recent operations"));
         var logSummary = ui.summary(zh ? "暂无操作记录" : "No operations yet");
         Runnable renderLog = () -> {
@@ -586,7 +589,9 @@ public final class FloatPlugin implements YHostedPlugin {
             public void onViewAttachedToWindow(View v) {}
             public void onViewDetachedFromWindow(View v) { hidePreview(); cancelExport(); }
         });
-        return ui.scroll(page);
+        return ui.paged(
+                zh ? List.of("概览", "设置与预览", "OCR", "日志") : List.of("Overview", "Settings & preview", "OCR", "Log"),
+                List.of(ui.scroll(page), ui.scroll(overlayPage), ui.scroll(ocrPage), ui.scroll(logPage)));
     }
 
     private void openSettings(Context context, String capability, android.widget.TextView status, boolean zh) {

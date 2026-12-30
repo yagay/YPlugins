@@ -152,6 +152,9 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui = new YHostedViews(context);
         var page = ui.page();
+        var rulesPage = ui.page();
+        var compPage = ui.page();
+        var hostPage = ui.page();
         var values = config.snapshot().values();
 
         var overview = ui.card(page);
@@ -178,7 +181,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         flags.addView(stateGuard);
         flags.addView(discoveryFilter);
 
-        var form = ui.card(page);
+        var form = ui.card(rulesPage);
         form.addView(ui.label(zh ? "隐藏/清理目标包名（逗号分隔）" : "Filtered packages (comma-separated)"));
         var packages = ui.search(zh ? "留空=无" : "Blank = none");
         packages.setText(values.text("hiddenPackages", ""));
@@ -188,7 +191,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         userInput.setText(Integer.toString(values.integer("userId", 0)));
         form.addView(userInput);
 
-        var ruleCard = ui.card(page);
+        var ruleCard = ui.card(rulesPage);
         ruleCard.addView(ui.label(zh ? "分享/打开方式过滤规则" : "Share / open-with filter rules"));
         ruleCard.addView(ui.summary(zh
                 ? "在 system_server 中过滤 queryIntentActivities 候选：隐藏选中=从候选移除列表内应用；只显示选中=仅保留列表内应用；全部显示=暂停过滤。列表顺序即优先排序（靠前优先）。"
@@ -286,7 +289,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
             } catch (RuntimeException busy) { status.setText(zh ? "任务繁忙" : "Busy"); }
         }));
 
-        var priorityCard = ui.card(page);
+        var priorityCard = ui.card(rulesPage);
         priorityCard.addView(ui.label(zh ? "优先排序编辑（靠前优先）" : "Priority order editor (first wins)"));
         var priorityLabels = zh ? List.of("分享 / 多文件分享", "打开方式 / 编辑", "浏览器", "文本处理") : List.of("Share / multi-share", "Open with / edit", "Browser", "Text processing");
         var priorityPicker = ui.choices(priorityLabels);
@@ -343,7 +346,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
             public void onItemSelected(android.widget.AdapterView<?> p, View v, int position, long id) { renderPriority.run(); }
         });
 
-        var extendedCard = ui.card(page);
+        var extendedCard = ui.card(compPage);
         extendedCard.addView(ui.label(zh ? "扩展入口：磁贴 / 快捷方式 / 小组件" : "Extended entries: tiles / shortcuts / widgets"));
         extendedCard.addView(ui.summary(zh
                 ? "只读发现系统登记的快捷设置磁贴、快捷方式与小组件；启停需要 Root，且已锁定的组件不会被修改。"
@@ -414,7 +417,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
                 }).show();
         });
 
-        var compCard = ui.card(page);
+        var compCard = ui.card(compPage);
         compCard.addView(ui.label(zh ? "单组件启停（Root）" : "Single-component state (Root)"));
         var compPkg = ui.search(zh ? "包名 (com.example.app)" : "Package (com.example.app)");
         var compCls = ui.search(zh ? "完整类名 (com.example.app.ShareActivity)" : "Full component class");
@@ -468,7 +471,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         };
         compCard.addView(ui.button(zh ? "切换组件状态 (Root)" : "Toggle component state (Root)", applyComponent));
 
-        var actions = ui.card(page);
+        var actions = ui.card(compPage);
         actions.addView(ui.button(zh ? "保存配置" : "Save settings", () -> {
             final String pkgs;
             final int userId;
@@ -594,7 +597,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
             }
         }));
 
-        var hostCard = ui.card(page);
+        var hostCard = ui.card(hostPage);
         hostCard.addView(ui.label(zh ? "YPlugs 宿主组件审计" : "YPlugs host component audit"));
         var hostStatus = ui.summary(zh ? "通过宿主 Root 读取组件启用状态与解析器信息" : "Inspect component state and resolver info through host Root");
         hostCard.addView(hostStatus);
@@ -657,7 +660,7 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
             } catch (RuntimeException busy) { hostStatus.setText(zh ? "任务繁忙" : "Busy"); }
         }));
 
-        var logCard = ui.card(page);
+        var logCard = ui.card(hostPage);
         logCard.addView(ui.label(zh ? "最近操作记录" : "Recent operations"));
         var logSummary = ui.summary(zh ? "暂无操作记录" : "No operations yet");
         Runnable renderLog = () -> {
@@ -669,7 +672,9 @@ public final class EntryCleanerPlugin implements YHostedPlugin {
         logCard.addView(ui.button(zh ? "刷新操作记录" : "Refresh operations", renderLog));
         logCard.addView(ui.button(zh ? "清空操作记录" : "Clear operations", () -> { recent.clear(); renderLog.run(); }));
 
-        return ui.scroll(page);
+        return ui.paged(
+                zh ? List.of("概览", "过滤规则", "组件入口", "宿主与日志") : List.of("Overview", "Filter rules", "Components", "Host & logs"),
+                List.of(ui.scroll(page), ui.scroll(rulesPage), ui.scroll(compPage), ui.scroll(hostPage)));
     }
 
     private static List<String> parseComponentKeysSafe(String raw) {

@@ -80,6 +80,9 @@ public final class NfcPlugin implements YHostedPlugin {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui = new YHostedViews(context);
         var page = ui.page();
+        var cardsPage = ui.page();
+        var configPage = ui.page();
+        var hostPage = ui.page();
         var values = config.snapshot().values();
 
         var overview = ui.card(page);
@@ -96,7 +99,7 @@ public final class NfcPlugin implements YHostedPlugin {
                         + (zh ? " · 当前 UID: " : " · Current UID: ")
                         + (uidValueText(values.text("uidHex", "")).isEmpty() ? "—" : uidValueText(values.text("uidHex", ""))))));
 
-        var card = ui.card(page);
+        var card = ui.card(configPage);
         var enabled = ui.switchControl(zh ? "启用 com.android.nfc 目标入口" : "Enable com.android.nfc target entry", values.flag("enabled", false));
         var hceOnly = ui.switchControl(zh ? "仅 HCE 模式（抑制读卡轮询）" : "HCE-only mode (suppress polling)", values.flag("hceOnly", false));
         card.addView(enabled);
@@ -144,7 +147,7 @@ public final class NfcPlugin implements YHostedPlugin {
         }));
         card.addView(profileStatus);
 
-        var cardsCard = ui.card(page);
+        var cardsCard = ui.card(cardsPage);
         cardsCard.addView(ui.label(zh ? "已保存门禁卡（一键切换）" : "Saved access cards (one-tap switch)"));
         var cardsSummary = ui.summary(zh ? "保存常用门禁卡后，点按列表项即可切换 UID、SAK 与 ATQA。" : "Save frequently used cards, then tap a row to switch UID, SAK and ATQA.");
         cardsCard.addView(cardsSummary);
@@ -311,7 +314,7 @@ public final class NfcPlugin implements YHostedPlugin {
                     }).show();
         });
 
-        var actions = ui.card(page);
+        var actions = ui.card(configPage);
         actions.addView(ui.button(zh ? "保存配置" : "Save settings", () -> {
             final String normalized, sakHex, atqaHex;
             try {
@@ -345,7 +348,7 @@ public final class NfcPlugin implements YHostedPlugin {
             });
         }));
 
-        var logCard = ui.card(page);
+        var logCard = ui.card(hostPage);
         logCard.addView(ui.label(zh ? "最近操作记录" : "Recent operations"));
         var logSummary = ui.summary(zh ? "暂无操作记录" : "No operations yet");
         Runnable renderLog = () -> {
@@ -360,7 +363,7 @@ public final class NfcPlugin implements YHostedPlugin {
             renderLog.run();
         }));
 
-        var hostCard = ui.card(page);
+        var hostCard = ui.card(hostPage);
         hostCard.addView(ui.label(zh ? "YPlugs 宿主 NFC 控制器" : "YPlugs host NFC controller"));
         var hostStatus = ui.summary(zh ? "通过宿主 Root 查询或切换控制器状态" : "Query or toggle controller state through host Root");
         hostCard.addView(hostStatus);
@@ -388,7 +391,9 @@ public final class NfcPlugin implements YHostedPlugin {
         hostCard.addView(ui.button(zh ? "查询宿主 NFC 状态" : "Query host NFC status", () -> hostCall.accept("status", false)));
         hostCard.addView(ui.button(zh ? "宿主启用 NFC" : "Enable NFC in host", () -> hostCall.accept("set", true)));
         hostCard.addView(ui.button(zh ? "宿主关闭 NFC" : "Disable NFC in host", () -> hostCall.accept("set", false)));
-        return ui.scroll(page);
+        return ui.paged(
+                zh ? List.of("概览", "门禁卡", "配置", "宿主与日志") : List.of("Overview", "Access cards", "Config", "Host & logs"),
+                List.of(ui.scroll(page), ui.scroll(cardsPage), ui.scroll(configPage), ui.scroll(hostPage)));
     }
 
     private static String uidValueText(String raw) {

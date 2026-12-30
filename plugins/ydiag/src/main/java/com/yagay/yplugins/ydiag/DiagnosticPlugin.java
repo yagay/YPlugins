@@ -145,6 +145,9 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         YHostedViews ui=new YHostedViews(context);
         var resources=pluginResources.resources(context);
         LinearLayout column=ui.page();
+        LinearLayout analysisPage=ui.page();
+        LinearLayout reportPage=ui.page();
+        LinearLayout hostPage=ui.page();
         TextView refresh=ui.button(zh?"刷新诊断":"Refresh diagnostics",()->{});
         TextView status=ui.label("");
         Switch previous=ui.switchControl(zh?"包括历史进程日志":"Include previous process logs",
@@ -225,7 +228,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         }));
         targetCard.addView(saved);
 
-        LinearLayout analysisCard=ui.card(column);
+        LinearLayout analysisCard=ui.card(analysisPage);
         analysisCard.addView(ui.label(zh?"Root 日志与问题分析":"Root logcat & issue analysis"));
         analysisCard.addView(ui.summary(zh
             ?"需要 YPlugs 已授权 Root。通过 Common 采集 main/system/crash/events 日志，按目标过滤并识别崩溃、ANR、SELinux、Hook 失败等问题，可导出 AI 可读 ZIP 诊断包。"
@@ -465,7 +468,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
             }
         });
 
-        LinearLayout card=ui.card(column);
+        LinearLayout card=ui.card(reportPage);
         card.addView(previous);
         card.addView(refresh);
         var latest=new java.util.concurrent.atomic.AtomicReference<String>();
@@ -508,7 +511,7 @@ public final class DiagnosticPlugin implements YHostedPlugin {
             public void onViewAttachedToWindow(View view){}
             public void onViewDetachedFromWindow(View view){cancelExport();}
         });
-        var hostCard=ui.card(column);
+        var hostCard=ui.card(hostPage);
         hostCard.addView(ui.label(zh?"YPlugs 宿主能力":"YPlugs host capabilities"));
         var hostStatus=ui.summary(zh?"Perfetto 与持久化会话由 YPlugs 宿主代为执行":"Perfetto capture and persistent sessions run in the YPlugs host");
         hostCard.addView(hostStatus);
@@ -658,6 +661,8 @@ public final class DiagnosticPlugin implements YHostedPlugin {
         refresh.setOnClickListener(v->read.run());
         previous.setOnCheckedChangeListener((button,checked)->read.run());
         column.post(read);
-        return ui.scroll(column);
+        return ui.paged(
+            List.of(zh?"目标与选项":"Targets & options",zh?"日志分析":"Log analysis",zh?"诊断报告":"Reports",zh?"宿主能力":"Host capabilities"),
+            List.of(ui.scroll(column),ui.scroll(analysisPage),ui.scroll(reportPage),ui.scroll(hostPage)));
     }
 }

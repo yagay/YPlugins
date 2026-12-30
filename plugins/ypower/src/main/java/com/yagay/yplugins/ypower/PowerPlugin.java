@@ -64,6 +64,9 @@ public final class PowerPlugin implements YHostedPlugin {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         YHostedViews ui = new YHostedViews(context);
         var page = ui.page();
+        var rootPage = ui.page();
+        var diagPage = ui.page();
+        var hostPage = ui.page();
 
         var overview = ui.card(page);
         overview.addView(ui.label(zh ? "YPower 应用增强与检测策略" : "YPower app policies & detection rules"));
@@ -190,7 +193,7 @@ public final class PowerPlugin implements YHostedPlugin {
                         .setPositiveButton(android.R.string.ok, (d, w) -> save(target.getText().toString().trim(), "{}", status, () -> { refresh.run(); load.run(); }, zh))
                         .show()));
 
-        var rootCard = ui.card(page);
+        var rootCard = ui.card(rootPage);
         rootCard.addView(ui.label(zh ? "Root 增强（需要 YPlugs 授权 Root）" : "Root enhancement (requires Root in YPlugs)"));
         rootCard.addView(ui.summary(zh
                 ? "按目标包应用 Doze 白名单、后台 AppOps、待机活跃、后台数据白名单与已声明危险权限授予；仅作用于上面填写的目标包名。"
@@ -277,7 +280,7 @@ public final class PowerPlugin implements YHostedPlugin {
                 }
             }));
         }
-        var diagCard = ui.card(page);
+        var diagCard = ui.card(diagPage);
         diagCard.addView(ui.label(zh ? "诊断中心（YSuite 规则目录）" : "Diagnostics center (YSuite rule catalog)"));
         var diagSummary = ui.summary("");
         var diagList = ui.list();
@@ -423,7 +426,7 @@ public final class PowerPlugin implements YHostedPlugin {
             renderDiag.run();
         }));
 
-        var hostCard=ui.card(page);
+        var hostCard=ui.card(hostPage);
         hostCard.addView(ui.label(zh?"YPlugs 宿主能力":"YPlugs host capabilities"));
         var hostStatus=ui.summary(zh?"原生追踪与安全审计由 YPlugs 宿主代为执行":"Native trace and security audit run in the YPlugs host");
         hostCard.addView(hostStatus);
@@ -459,7 +462,9 @@ public final class PowerPlugin implements YHostedPlugin {
                 });
             }catch(RuntimeException busy){hostStatus.setText(zh?"任务繁忙":"Busy");}
         }));
-        return ui.scroll(page);
+        return ui.paged(
+                zh ? List.of("配置", "Root", "诊断", "宿主") : List.of("Profile", "Root", "Diagnostics", "Host"),
+                List.of(ui.scroll(page), ui.scroll(rootPage), ui.scroll(diagPage), ui.scroll(hostPage)));
     }
 
     private static String shellQuote(String value) {

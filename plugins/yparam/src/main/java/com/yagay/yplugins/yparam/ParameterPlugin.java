@@ -129,6 +129,9 @@ public final class ParameterPlugin implements YHostedPlugin {
         boolean zh = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         var ui = new YHostedViews(context);
         var page = ui.page();
+        var presetsPage = ui.page();
+        var fieldsPage = ui.page();
+        var diagPage = ui.page();
         var group = ui.card(page);
         group.addView(ui.label(zh ? "应用参数配置" : "Application environment profiles"));
         group.addView(ui.summary(zh ? "每个包名或具体进程独立配置。留空保留系统原值。新作用域需在 YPlugs 授权并重启目标进程。定位仅修改已有位置对象的返回值，不授予定位权限。" : "Each package or exact process has a separate profile. Blank preserves the original value. New scope requires authorization and process restart. Location testing changes existing location getters, not permissions."));
@@ -193,7 +196,7 @@ public final class ParameterPlugin implements YHostedPlugin {
         };
         java.util.function.Consumer<Field> clearField = f -> setValue.accept(f, "");
 
-        var presetCard = ui.card(page);
+        var presetCard = ui.card(presetsPage);
         presetCard.addView(ui.label(zh ? "快捷预设（填充后请点击保存）" : "Quick presets (review and save)"));
         java.util.function.BiConsumer<String, Map<String, String>> applyPreset = (message, valuesToSet) -> {
             for (Field field : FIELDS) {
@@ -249,7 +252,7 @@ public final class ParameterPlugin implements YHostedPlugin {
                 }).show();
         }));
 
-        var fields = ui.card(page);
+        var fields = ui.card(fieldsPage);
         fields.addView(ui.label(zh ? "参数覆盖（留空 = 跟随系统/应用默认）" : "Parameter overrides (blank = system/app default)"));
         for (Field f : FIELDS) {
             fields.addView(ui.label(zh ? f.label() : f.english()));
@@ -386,7 +389,7 @@ public final class ParameterPlugin implements YHostedPlugin {
                     save(target.getText().toString().trim(), "{}", status, () -> { refresh.run(); load.run(); }, zh);
                 }).show()));
 
-        var diagCard = ui.card(page);
+        var diagCard = ui.card(diagPage);
         diagCard.addView(ui.label(zh ? "目标应用信息诊断" : "Target app diagnostics"));
         var diagText = ui.summary(zh ? "输入或选择包名后点击读取" : "Enter or pick a package, then load");
         diagCard.addView(diagText);
@@ -473,7 +476,9 @@ public final class ParameterPlugin implements YHostedPlugin {
                 });
             } catch (RuntimeException busy) { diagText.setText(zh ? "任务繁忙" : "Busy"); }
         }));
-        return ui.scroll(page);
+        return ui.paged(
+                zh ? List.of("配置", "预设", "参数", "诊断") : List.of("Profile", "Presets", "Parameters", "Diagnostics"),
+                List.of(ui.scroll(page), ui.scroll(presetsPage), ui.scroll(fieldsPage), ui.scroll(diagPage)));
     }
 
     private void save(String process, String raw, android.widget.TextView status, Runnable refresh, boolean zh) {
