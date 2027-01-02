@@ -1,12 +1,17 @@
 {
   "id": "yfiles",
   "name": "YFiles",
-  "version": "2.1.0",
-  "versionCode": 20100,
+  "version": "2.5.2",
+  "versionCode": 20502,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.yfiles.FilePlugin",
   "capabilities": [
+    {
+      "id": "target_process",
+      "purpose": "Hook DocumentsUI and configured picker target apps for default sorting and intent extras",
+      "required": false
+    },
     {
       "id": "documents",
       "purpose": "Browse and manage user-selected directories",
@@ -20,6 +25,21 @@
     {
       "id": "clipboard",
       "purpose": "Copy file hashes, previews, reports and metadata",
+      "required": false
+    },
+    {
+      "id": "internet",
+      "purpose": "Browse WebDAV/FTP/SFTP/SMB and cloud accounts and serve the local share server",
+      "required": false
+    },
+    {
+      "id": "root",
+      "purpose": "List and toggle Root modules and probe encrypted volumes",
+      "required": false
+    },
+    {
+      "id": "package_query",
+      "purpose": "Discover external YFiles AIDL plugins and their signing certificates",
       "required": false
     }
   ]

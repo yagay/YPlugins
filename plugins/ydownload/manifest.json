@@ -1,12 +1,17 @@
 {
   "id": "ydownload",
   "name": "YDownload",
-  "version": "2.1.0",
-  "versionCode": 20100,
+  "version": "2.4.9",
+  "versionCode": 20409,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ydownload.DownloadPlugin",
   "capabilities": [
+    {
+      "id": "target_process",
+      "purpose": "Hook configured download target apps to patch DownloadManager policies",
+      "required": false
+    },
     {
       "id": "internet",
       "purpose": "Retrieve user-selected download URLs",

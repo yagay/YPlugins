@@ -11,6 +11,8 @@ import com.yagay.yplugins.ydownload.api.YDownloadItem
 import com.yagay.yplugins.ydownload.api.YDownloadRequest
 import com.yagay.yplugins.ydownload.api.YDownloadState
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +34,197 @@ class YDownloadRepository(
         secrets.decrypt("$id.$key",android.util.Base64.decode(it,android.util.Base64.NO_WRAP)).toString(Charsets.UTF_8)
     }
     fun close(){helper.close()}
+
+    suspend fun backupJson(): JSONArray = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            JSONArray().apply {
+                for (item in queryAll()) put(item.toBackupJson())
+            }
+        }
+    }
+
+    fun validateBackup(rows: JSONArray): Int = parseBackup(rows).size
+
+    suspend fun restoreJson(rows: JSONArray): Int = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val items = parseBackup(rows)
+            val db = helper.writableDatabase
+            db.beginTransaction()
+            try {
+                db.delete(TABLE, null, null)
+                for (item in items) db.insertOrThrow(TABLE, null, item.toContentValues())
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            mutableItems.value = queryAll()
+            items.size
+        }
+    }
+
+    private fun YDownloadItem.toBackupJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("backend", backend.name)
+        put("systemId", systemId ?: JSONObject.NULL)
+        put("url", url)
+        put("fileName", fileName)
+        put("outputUri", outputUri ?: JSONObject.NULL)
+        put("mimeType", mimeType)
+        put("totalBytes", totalBytes)
+        put("downloadedBytes", downloadedBytes)
+        put("state", state.name)
+        put("speed", speedBytesPerSecond)
+        put("eta", etaSeconds)
+        put("addedAt", addedAtMillis)
+        put("completedAt", completedAtMillis ?: JSONObject.NULL)
+        put("error", errorMessage ?: JSONObject.NULL)
+        put("supportsRanges", supportsRanges)
+        put("queued", queued)
+        put("referer", referer ?: JSONObject.NULL)
+        put("userAgent", userAgent ?: JSONObject.NULL)
+        put("cookies", cookies ?: JSONObject.NULL)
+        put("username", username ?: JSONObject.NULL)
+        put("password", password ?: JSONObject.NULL)
+        put("destinationTreeUri", destinationTreeUri ?: JSONObject.NULL)
+        put("threadCount", threadCount)
+        put("speedLimit", speedLimitBytesPerSecond)
+        put("customHeaders", JSONObject().apply {
+            for ((key, value) in customHeaders) put(key, value)
+        })
+        put("scheduledAt", scheduledAtMillis ?: JSONObject.NULL)
+        put("chunks", JSONArray().apply {
+            for (chunk in chunks) put(JSONObject()
+                .put("start", chunk.startByte)
+                .put("end", chunk.endByte)
+                .put("downloaded", chunk.downloadedBytes))
+        })
+        put("retryCount", retryCount)
+        put("sha256", sha256 ?: JSONObject.NULL)
+    }
+
+    private fun YDownloadItem.toContentValues(): ContentValues = ContentValues().apply {
+        put(COL_ID, id)
+        put(COL_BACKEND, backend.name)
+        if (systemId != null) put(COL_SYSTEM_ID, systemId) else putNull(COL_SYSTEM_ID)
+        put(COL_URL, seal(id, "url", url))
+        put(COL_FILE_NAME, fileName)
+        putNullable(this, COL_OUTPUT_URI, outputUri)
+        put(COL_MIME_TYPE, mimeType)
+        put(COL_TOTAL_BYTES, totalBytes)
+        put(COL_DOWNLOADED_BYTES, downloadedBytes)
+        put(COL_STATE, state.name)
+        put(COL_SPEED, speedBytesPerSecond)
+        put(COL_ETA, etaSeconds)
+        put(COL_ADDED_AT, addedAtMillis)
+        if (completedAtMillis != null) put(COL_COMPLETED_AT, completedAtMillis) else putNull(COL_COMPLETED_AT)
+        putNullable(this, COL_ERROR, seal(id, "error", errorMessage))
+        put(COL_SUPPORTS_RANGES, if (supportsRanges) 1 else 0)
+        put(COL_QUEUED, if (queued) 1 else 0)
+        putNullable(this, COL_REFERER, seal(id, "referer", referer))
+        putNullable(this, COL_USER_AGENT, userAgent)
+        putNullable(this, COL_COOKIES, seal(id, "cookies", cookies))
+        putNullable(this, COL_USERNAME, seal(id, "username", username))
+        putNullable(this, COL_PASSWORD, seal(id, "password", password))
+        putNullable(this, COL_DESTINATION_TREE_URI, destinationTreeUri)
+        put(COL_THREAD_COUNT, threadCount)
+        put(COL_TASK_SPEED_LIMIT, speedLimitBytesPerSecond)
+        putNullable(this, COL_CUSTOM_HEADERS, seal(id, "headers", encodeHeaders(customHeaders)))
+        if (scheduledAtMillis != null) put(COL_SCHEDULED_AT, scheduledAtMillis) else putNull(COL_SCHEDULED_AT)
+        put(COL_CHUNKS, encodeChunks(chunks))
+        put(COL_RETRY_COUNT, retryCount)
+        putNullable(this, COL_SHA256, sha256)
+    }
+
+    private fun putNullable(values: ContentValues, key: String, value: String?) {
+        if (value == null) values.putNull(key) else values.put(key, value)
+    }
+
+    private fun parseBackup(rows: JSONArray): List<YDownloadItem> {
+        if (rows.length() > 5000) throw IllegalArgumentException("too many download tasks")
+        val ids = HashSet<String>()
+        val out = ArrayList<YDownloadItem>(rows.length())
+        for (i in 0 until rows.length()) {
+            val o = rows.optJSONObject(i) ?: throw IllegalArgumentException("invalid download task")
+            val id = o.optString("id", "")
+            if (id.isBlank() || id.length > 128 || !ids.add(id)) throw IllegalArgumentException("invalid download task id")
+            val url = o.optString("url", "")
+            if (url.length !in 1..8192 || !(url.startsWith("http://") || url.startsWith("https://")))
+                throw IllegalArgumentException("invalid download URL")
+            val fileName = o.optString("fileName", "")
+            if (fileName.isBlank() || fileName.length > 255) throw IllegalArgumentException("invalid download file name")
+            val backend = runCatching { YDownloadBackend.valueOf(o.optString("backend", YDownloadBackend.Private.name)) }
+                .getOrElse { throw IllegalArgumentException("invalid download backend") }
+            val state = runCatching { YDownloadState.valueOf(o.optString("state", YDownloadState.Pending.name)) }
+                .getOrElse { throw IllegalArgumentException("invalid download state") }
+            val headers = LinkedHashMap<String, String>()
+            val headersJson = o.optJSONObject("customHeaders")
+            if (headersJson != null) {
+                val keys = headersJson.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = headersJson.opt(key) as? String ?: throw IllegalArgumentException("invalid download header")
+                    if (key.isBlank() || key.length > 256 || value.length > 2048) throw IllegalArgumentException("invalid download header")
+                    headers[key] = value
+                }
+                if (headers.size > 64) throw IllegalArgumentException("too many download headers")
+            }
+            val chunks = ArrayList<YDownloadChunk>()
+            val chunksJson = o.optJSONArray("chunks")
+            if (chunksJson != null) {
+                if (chunksJson.length() > 1024) throw IllegalArgumentException("too many download chunks")
+                for (j in 0 until chunksJson.length()) {
+                    val c = chunksJson.optJSONObject(j) ?: throw IllegalArgumentException("invalid download chunk")
+                    val start = c.optLong("start", -1L)
+                    val end = c.optLong("end", -1L)
+                    val downloaded = c.optLong("downloaded", -1L)
+                    if (start < 0L || end < start || downloaded < 0L) throw IllegalArgumentException("invalid download chunk")
+                    chunks.add(YDownloadChunk(start, end, downloaded))
+                }
+            }
+            val totalBytes = o.optLong("totalBytes", -1L)
+            if (totalBytes < -1L) throw IllegalArgumentException("invalid download size")
+            out.add(YDownloadItem(
+                id = id,
+                backend = backend,
+                systemId = o.optNullableLong("systemId"),
+                url = url,
+                fileName = fileName,
+                outputUri = o.optNullableString("outputUri"),
+                mimeType = o.optString("mimeType", ""),
+                totalBytes = totalBytes,
+                downloadedBytes = o.optLong("downloadedBytes", 0L).coerceAtLeast(0L),
+                state = state,
+                speedBytesPerSecond = o.optLong("speed", 0L).coerceAtLeast(0L),
+                etaSeconds = o.optLong("eta", 0L).coerceAtLeast(0L),
+                addedAtMillis = o.optLong("addedAt", 0L).coerceAtLeast(0L),
+                completedAtMillis = o.optNullableLong("completedAt"),
+                errorMessage = o.optNullableString("error"),
+                supportsRanges = o.optBoolean("supportsRanges", false),
+                queued = o.optBoolean("queued", false),
+                referer = o.optNullableString("referer"),
+                userAgent = o.optNullableString("userAgent"),
+                cookies = o.optNullableString("cookies"),
+                username = o.optNullableString("username"),
+                password = o.optNullableString("password"),
+                destinationTreeUri = o.optNullableString("destinationTreeUri"),
+                threadCount = o.optInt("threadCount", 1).coerceIn(1, 16),
+                speedLimitBytesPerSecond = o.optLong("speedLimit", 0L).coerceAtLeast(0L),
+                customHeaders = headers,
+                scheduledAtMillis = o.optNullableLong("scheduledAt"),
+                chunks = chunks,
+                retryCount = o.optInt("retryCount", 0).coerceAtLeast(0),
+                sha256 = o.optNullableString("sha256")
+            ))
+        }
+        return out
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (!has(key) || isNull(key)) null else optString(key, "")
+
+    private fun JSONObject.optNullableLong(key: String): Long? =
+        if (!has(key) || isNull(key)) null else optLong(key, 0L)
+
     private val mutex = Mutex()
     private val mutableItems =
         MutableStateFlow<List<YDownloadItem>>(emptyList())

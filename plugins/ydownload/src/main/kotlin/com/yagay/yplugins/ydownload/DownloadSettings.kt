@@ -49,6 +49,7 @@ fun parseDownloadThrottleRules(raw:String):Map<String,Int>{
     return result
 }
 class YDownloadSettingsRepository(private val store:YConfigStore) {
+    val configStore: YConfigStore get() = store
     companion object {
         fun schema():Map<String,Any> = mapOf("backend" to "System","tree" to "","concurrent" to 3,
             "threads" to 4,"speed" to 0L,"wifi" to false,"resume" to true,"retry" to true,
@@ -70,6 +71,7 @@ class YDownloadSettingsRepository(private val store:YConfigStore) {
         check(store.patch(snapshot.revision(),changes)!=YConfigStore.Result.STALE)
         settings.value=read()
     }
+    fun reload(){settings.value=read()}
     fun systemPatchEnabled():Boolean = store.snapshot().values().flag("systemPatch",false)
     fun patch():YDownloadSystemPatchSettings{
         val v=store.snapshot().values()
@@ -78,10 +80,14 @@ class YDownloadSettingsRepository(private val store:YConfigStore) {
             runCatching{parseDownloadThrottleRules(v.text("throttlePackages",""))}.getOrDefault(emptyMap()))
     }
 }
-/** Only fixed event identifiers may leave download business data. */
-class TransferLog(private val common:YCommon){
-    @Suppress("UNUSED_PARAMETER")
-    fun error(tag:String,message:String,error:Throwable){common.log(5,"ydownload.transfer_failed",null)}
-    @Suppress("UNUSED_PARAMETER")
-    fun debug(tag:String,message:String){common.log(4,"ydownload.transfer_state",null)}
+/** Only fixed event identifiers may leave download business data; local plugin log keeps bounded details. */
+class TransferLog(private val common:YCommon, private val host: com.yagay.yplugins.shared.PluginHost? = null){
+    fun error(tag:String,message:String,error:Throwable){
+        common.log(5,"ydownload.transfer_failed",null)
+        host?.log("ERROR","transfer_failed tag=$tag message=$message error=${error.javaClass.simpleName}")
+    }
+    fun debug(tag:String,message:String){
+        common.log(4,"ydownload.transfer_state",null)
+        host?.log("DEBUG","transfer_state tag=$tag message=$message")
+    }
 }

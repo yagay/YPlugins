@@ -64,17 +64,21 @@ for name, item in sorted(status.items()):
                 data = target.read_text(encoding='utf-8')
                 if 'context.hook(' not in data and 'ctx.hook(' not in data:
                     raise SystemExit('Target plugin is an empty placeholder: '+str(target))
-    active_ui=[]
+    compose_ui = []
     for source in sources:
-        data=source.read_text(encoding='utf-8')
+        data = source.read_text(encoding='utf-8')
         if re.search(r'\.services\(\)\s*\.require\(YHostedServices', data):
             raise SystemExit('Plugin must use scoped Common hosted services: '+str(source))
-        if re.search(r'\b(?:createPage)\s*\(',data):
-            active_ui.append(source)
-            if not re.search(r'\bYHostedViews\s*\(', data):
-                raise SystemExit('Plugin page must use Common native UI: '+str(source))
-            if re.search(r'\b(?:new\s+)?(?:LinearLayout|TextView|Button|Switch|ScrollView|ListView|EditText|Spinner|AlertDialog\.Builder)\s*\(',data):
-                raise SystemExit('Plugin repeats a Common UI widget: '+str(source))
+        if re.search(r'\b(?:YHostedViews|createPage)\b', data):
+            raise SystemExit('Plugin must use Compose-only hosted UI (YHostedComposePlugin): '+str(source))
+        if 'YHostedComposePlugin' in data:
+            compose_ui.append(source)
+            if not re.search(r'\bYHostedContent\s*\(', data):
+                raise SystemExit('Compose plugin must implement YHostedContent: '+str(source))
+            if re.search(r'\bandroid\.widget\.|AlertDialog\.Builder', data):
+                raise SystemExit('Compose plugin contains native widget UI: '+str(source))
+    if active and not compose_ui:
+        raise SystemExit('Active plugin missing Compose hosted page: '+name)
     report.append(dict(id=name, state=item['state'], active=active,
                        activeSources=len(sources), authorization=authorization, remaining=item['remaining']))
 print(json.dumps(report, ensure_ascii=False, indent=2))

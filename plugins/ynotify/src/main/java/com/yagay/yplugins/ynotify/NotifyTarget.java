@@ -34,7 +34,7 @@ public final class NotifyTarget implements YHostedTargetPlugin {
         if ("system_server".equals(scope)) {
             installed += hookSystemServer(context, loader);
         } else if ("systemui".equals(scope)) {
-            installed += hookSystemUi(context, loader, "true".equals(config.get("hideClipboardOverlay")));
+            installed += hookSystemUi(context, loader, "true".equals(config.get("hideClipboardOverlay")), "true".equals(config.get("popupCapture")));
         } else {
             installed += hookAppUi(context, loader);
         }
@@ -62,8 +62,31 @@ public final class NotifyTarget implements YHostedTargetPlugin {
         return count;
     }
 
-    private static int hookSystemUi(YHostedTargetContext context, ClassLoader loader, boolean hideClipboard) {
+    private static int hookSystemUi(YHostedTargetContext context, ClassLoader loader, boolean hideClipboard, boolean popupCapture) {
         int count = 0;
+        for (String name : new String[]{
+                "com.android.systemui.clipboardoverlay.ClipboardOverlayController",
+                "com.android.systemui.clipboardoverlay.ClipboardOverlayView",
+                "com.android.systemui.clipboard.ClipboardOverlayController"}) {
+            Class<?> type = load(loader, name);
+            if (type == null) continue;
+            for (Method method : type.getDeclaredMethods()) {
+                if (!"show".equals(method.getName()) && !"setClipData".equals(method.getName()) && !"animateIn".equals(method.getName())) continue;
+                try {
+                    method.setAccessible(true);
+                    context.hook(method, 0, call -> {
+                        if (hideClipboard) {
+                            emit(context, "notify.clipboard_suppressed");
+                            return method.getReturnType() == void.class ? null : defaultReturn(method.getReturnType());
+                        }
+                        Object result = call.proceed();
+                        emit(context, "notify.clipboard_overlay_controller");
+                        return result;
+                    });
+                    count++;
+                } catch (Throwable ignored) { }
+            }
+        }
         for (String name : new String[]{
                 "com.android.systemui.clipboardoverlay.ClipboardListener",
                 "com.android.systemui.clipboard.ClipboardListener"}) {
@@ -144,6 +167,19 @@ public final class NotifyTarget implements YHostedTargetPlugin {
         return count;
     }
 
+    private static Object defaultReturn(Class<?> type) {
+        if (!type.isPrimitive() || type == void.class) return null;
+        if (type == boolean.class) return false;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == float.class) return 0f;
+        if (type == double.class) return 0d;
+        if (type == short.class) return (short) 0;
+        if (type == byte.class) return (byte) 0;
+        if (type == char.class) return (char) 0;
+        return null;
+    }
+
     private static Class<?> load(ClassLoader loader, String name) {
         try { return Class.forName(name, false, loader == null ? NotifyTarget.class.getClassLoader() : loader); }
         catch (Throwable ignored) { return null; }
@@ -156,5 +192,9 @@ public final class NotifyTarget implements YHostedTargetPlugin {
         if (previous != null && now - previous < DEDUPE_MS) return;
         RECENT.put(code, now);
         context.event(code);
+        try {
+            String pkg = context.targetPackage() == null ? "" : context.targetPackage();
+            android.util.Log.i("YNotifyTrace", "{\"pkg\":\"" + pkg + "\",\"code\":\"" + code + "\",\"ts\":" + now + "}");
+        } catch (Throwable ignored) { }
     }
 }

@@ -1,8 +1,8 @@
 {
   "id": "yfloat",
   "name": "YFloat",
-  "version": "2.1.0",
-  "versionCode": 20100,
+  "version": "2.4.11",
+  "versionCode": 20411,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.yfloat.FloatPlugin",
@@ -15,6 +15,11 @@
     {
       "id": "overlay",
       "purpose": "Show the floating preview",
+      "required": false
+    },
+    {
+      "id": "accessibility",
+      "purpose": "High-layer floating overlay and accessibility gestures",
       "required": false
     },
     {

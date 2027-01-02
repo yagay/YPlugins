@@ -10,7 +10,9 @@
     "extended target-process observation hooks covering Java-layer security/command/file/debugger/property/permission providers",
     "YPlugs host atrace native capture and security audit (replaces unsupported in-process ByteHook native library injection)",
     "PowerDiagnostics rule catalog (~50 YSuite rules) with package scan/property/file/SELinux/debugger detection and JSON output",
-    "diagnostics center card (environment detection, rule catalog, diagnostic session toggle, report export, clear results, operation log)"
+    "diagnostics center card (environment detection, rule catalog, diagnostic session toggle, report export, clear results, operation log)",
+    "caller-safe Runtime native-load hooks plus file/command/property/permission/exception/keystore/attestation/stack/exit observation probes",
+    "explicit host root probing for scans and root enhancement actions"
   ],
   "pending": [],
   "legacyRuntimeClass": "com.yagay.ypower.YPowerRuntime",

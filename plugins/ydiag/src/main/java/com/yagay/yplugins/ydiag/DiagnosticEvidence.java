@@ -1,6 +1,7 @@
 package com.yagay.yplugins.ydiag;
 
 import com.yagay.common.services.hosted.YHostedServices;
+import com.yagay.yplugins.shared.PluginHost;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,7 +14,7 @@ final class DiagnosticEvidence {
 
     private DiagnosticEvidence() {}
 
-    static Map<String, String> collect(YHostedServices services, List<String> targets, boolean rootAvailable,
+    static Map<String, String> collect(PluginHost host, YHostedServices services, List<String> targets, boolean rootAvailable,
                                        boolean process, boolean exitInfo, boolean anr, boolean tombstone,
                                        boolean memory, boolean selinux, boolean kernel, boolean lsposed,
                                        boolean binder, boolean perfetto, boolean rootModule, boolean lsposedLog, boolean nativeCrash) {
@@ -74,7 +75,7 @@ final class DiagnosticEvidence {
         if (perfetto) {
             String perfettoResult = "perfetto capture unavailable";
             try {
-                var response = HostCapabilityClient.call(services, "ydiag", "diag.perfetto",
+                var response = host.call("diag.perfetto",
                     new org.json.JSONObject().put("action", "capture").put("seconds", 8));
                 perfettoResult = response.optBoolean("ok")
                     ? ("perfetto status=" + response.optString("status") + "\nbytes=" + response.optLong("traceBytes", 0L)

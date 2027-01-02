@@ -11,7 +11,9 @@
     "notification kind classification, search, detail and JSON export",
     "target-process system_server/systemui/app UI event observer with clipboard overlay suppression",
     "history time/event filters, per-app history view, diagnostics card and JSON export",
-    "per-app rule cards (pause/metadata-only/resume/select app), long-press delete/filter, detail dialog copy"
+    "per-app rule cards (pause/metadata-only/resume/select app), long-press delete/filter, detail dialog copy",
+    "DB v2 encrypted payload metadata, posted/removed lifecycle deduplication and startup repair/reclassification",
+    "accessibility UI event capture via host event bus with expanded kind/event filters and detail metadata"
   ],
   "pending": [],
   "legacyRuntimeClass": "com.yagay.YNotify.YNotifyRuntime",

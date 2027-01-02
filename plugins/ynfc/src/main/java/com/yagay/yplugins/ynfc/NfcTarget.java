@@ -1,8 +1,16 @@
 package com.yagay.yplugins.ynfc;
 
+import android.content.Context;
+import android.nfc.Tag;
+import android.util.Log;
+
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetContext;
 import com.yagay.common.sdk.plugin.hosted.YHostedTargetPlugin;
 
+import org.json.JSONObject;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.LinkedHashMap;
@@ -28,6 +36,9 @@ public final class NfcTarget implements YHostedTargetPlugin {
             "com.android.nfc.dhimpl.BrcmNativeNfcManager"
     };
 
+    private final java.util.concurrent.atomic.AtomicReference<String> lastEmulatedUid = new java.util.concurrent.atomic.AtomicReference<>("");
+    private volatile long lastEmulationAttemptAt = 0L;
+
     @Override
     public void attach(YHostedTargetContext context) {
         Map<String, String> config = context.config();
@@ -35,7 +46,10 @@ public final class NfcTarget implements YHostedTargetPlugin {
             context.event("nfc_disabled");
             return;
         }
-        if (NfcControlPolicy.Mode.HCE_ONLY != parseMode(config.get("mode"))) {
+        boolean hceOnly = NfcControlPolicy.Mode.HCE_ONLY == parseMode(config.get("mode"));
+        boolean readMode = "true".equals(config.get("read.mode"));
+        String emulateUid = config.getOrDefault("emulate.uid", "");
+        if (!hceOnly && !readMode && emulateUid.isEmpty()) {
             context.event("nfc_normal");
             return;
         }
@@ -58,6 +72,13 @@ public final class NfcTarget implements YHostedTargetPlugin {
             return;
         }
         int installed = 0;
+        if (readMode) {
+            installed += installTagReadHook(context);
+        }
+        if (!emulateUid.isEmpty()) {
+            lastEmulatedUid.set("");
+            trace(context, "emulation", "uid_pending", emulateUid, "UNVERIFIED");
+        }
         Method compute = findCompute(service, params);
         if (compute != null) {
             try {
@@ -65,6 +86,10 @@ public final class NfcTarget implements YHostedTargetPlugin {
                 context.hook(compute, 0, call -> {
                     Object original = call.proceed();
                     if (original == null) return original;
+                    if (emulateUid.length() > 0) {
+                        maybeApplyEmulation(context, loader, call.receiver(), emulateUid);
+                    }
+                    if (!hceOnly) return original;
                     try {
                         Object updated = NfcPollingGuard.withoutPolling(original);
                         if (updated != original) context.event("nfc_polling_blocked");
@@ -118,6 +143,119 @@ public final class NfcTarget implements YHostedTargetPlugin {
             context.event("nfc_no_target");
         } else {
             context.event("nfc_ready");
+        }
+    }
+
+    private static void trace(YHostedTargetContext context, String type, String event, String detail, String status) {
+        try {
+            JSONObject json = new JSONObject();
+            json.put("ts", System.currentTimeMillis());
+            json.put("type", type);
+            json.put("event", event);
+            json.put("detail", detail == null ? "" : detail);
+            json.put("status", status == null ? "" : status);
+            json.put("pid", android.os.Process.myPid());
+            Log.i("YNfcTrace", json.toString());
+        } catch (Throwable ignored) { }
+        context.event(event);
+    }
+
+    private static String toHex(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        StringBuilder out = new StringBuilder();
+        for (byte b : bytes) out.append(String.format("%02X", b & 0xFF));
+        return out.toString();
+    }
+
+    private int installTagReadHook(YHostedTargetContext context) {
+        int installed = 0;
+        try {
+            for (Constructor<?> constructor : Tag.class.getDeclaredConstructors()) {
+                Class<?>[] types = constructor.getParameterTypes();
+                if (types.length < 2 || types[0] != byte[].class) continue;
+                try {
+                    constructor.setAccessible(true);
+                    context.hook(constructor, 0, call -> {
+                        Object result = call.proceed();
+                        try {
+                            List<Object> args = call.arguments();
+                            if (!args.isEmpty() && args.get(0) instanceof byte[] id) {
+                                String tech = "";
+                                if (args.size() > 1 && args.get(1) instanceof int[] techList) {
+                                    StringBuilder builder = new StringBuilder();
+                                    for (int value : techList) {
+                                        if (builder.length() > 0) builder.append(',');
+                                        builder.append(value);
+                                    }
+                                    tech = builder.toString();
+                                }
+                                trace(context, "read", "tag_discovered", toHex(id) + "|tech=" + tech, "READ");
+                            }
+                        } catch (Throwable ignored) { }
+                        return result;
+                    });
+                    installed++;
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
+        return installed;
+    }
+
+    private void maybeApplyEmulation(YHostedTargetContext context, ClassLoader loader, Object service, String uidHex) {
+        long now = System.currentTimeMillis();
+        if (uidHex.equals(lastEmulatedUid.get()) && now - lastEmulationAttemptAt < 30_000L) return;
+        if (now - lastEmulationAttemptAt < 3000L) return;
+        lastEmulationAttemptAt = now;
+        byte[] uid;
+        try {
+            String clean = uidHex.replace(":", "").replace(" ", "").trim();
+            if (clean.isEmpty() || (clean.length() % 2) != 0) throw new IllegalArgumentException("odd hex");
+            uid = new byte[clean.length() / 2];
+            for (int i = 0; i < uid.length; i++) uid[i] = (byte) Integer.parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+        } catch (Throwable bad) {
+            trace(context, "emulation", "uid_invalid", uidHex, "INVALID");
+            lastEmulatedUid.set(uidHex);
+            return;
+        }
+        Object host = null;
+        try {
+            if (service != null) {
+                for (Field field : service.getClass().getDeclaredFields()) {
+                    String typeName = field.getType().getName();
+                    if (typeName.contains("NativeNfcManager") || typeName.contains("DeviceHost")) {
+                        field.setAccessible(true);
+                        host = field.get(service);
+                        if (host != null) break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        boolean invoked = false;
+        String methodName = "";
+        if (host != null) {
+            for (Method method : host.getClass().getMethods()) {
+                if (!"setNciConfig".equals(method.getName())) continue;
+                Class<?>[] types = method.getParameterTypes();
+                try {
+                    if (types.length == 4 && types[0] == int.class && types[1] == byte[].class && types[2] == int.class && types[3] == boolean.class) {
+                        method.invoke(host, 0x33, uid, uid.length, true);
+                        invoked = true;
+                        methodName = "setNciConfig(4)";
+                        break;
+                    } else if (types.length == 3 && types[0] == int.class && types[1] == byte[].class && types[2] == int.class) {
+                        method.invoke(host, 0x33, uid, uid.length);
+                        invoked = true;
+                        methodName = "setNciConfig(3)";
+                        break;
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }
+        lastEmulatedUid.set(uidHex);
+        if (invoked) {
+            trace(context, "emulation", "uid_apply_unverified", uidHex + "|" + methodName, "UNVERIFIED");
+        } else {
+            trace(context, "emulation", "uid_writer_unavailable", uidHex, "UNSUPPORTED");
         }
     }
 

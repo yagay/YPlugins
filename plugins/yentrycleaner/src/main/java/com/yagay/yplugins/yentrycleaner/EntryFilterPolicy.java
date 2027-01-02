@@ -53,7 +53,7 @@ final class EntryFilterPolicy {
         List<Integer> kept = new ArrayList<>();
         if (packages == null || packages.isEmpty()) return kept;
         List<String> chosen = kind == null ? List.of() : rule.selected.getOrDefault(kind, List.of());
-        boolean hasRule = !chosen.isEmpty() && !"all".equals(rule.mode);
+        boolean filterActive = !chosen.isEmpty() && !"all".equals(rule.mode);
         for (int i = 0; i < packages.size(); i++) {
             String pkg = packages.get(i);
             if (pkg == null) {
@@ -61,20 +61,14 @@ final class EntryFilterPolicy {
                 continue;
             }
             if (rule.hidden.contains(pkg)) continue;
-            if (!hasRule) {
-                kept.add(i);
-                continue;
+            if (filterActive) {
+                boolean in = chosen.contains(pkg);
+                if ("hide".equals(rule.mode) && in) continue;
+                if ("only".equals(rule.mode) && !in) continue;
             }
-            boolean in = chosen.contains(pkg);
-            if ("hide".equals(rule.mode)) {
-                if (!in) kept.add(i);
-            } else if ("only".equals(rule.mode)) {
-                if (in) kept.add(i);
-            } else {
-                kept.add(i);
-            }
+            kept.add(i);
         }
-        if (hasRule && "only".equals(rule.mode)) {
+        if (!chosen.isEmpty() && !kept.isEmpty()) {
             List<Integer> prioritized = new ArrayList<>();
             List<Integer> rest = new ArrayList<>();
             for (int index : kept) {

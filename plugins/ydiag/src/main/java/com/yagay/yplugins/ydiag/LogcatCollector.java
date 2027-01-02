@@ -79,4 +79,28 @@ final class LogcatCollector {
         for (String target : targets) if (combined.contains(target)) return true;
         return false;
     }
+
+    /** Strict PID -> package/process match used when "only monitored processes" is enabled. */
+    static boolean relevantProcess(Parsed parsed, List<String> targets, Map<Integer, String> processes) {
+        if (targets.isEmpty()) return true;
+        if (parsed.pid() == null) return false;
+        String name = processes.get(parsed.pid());
+        if (name == null) return false;
+        String pkg = packageFor(processes, parsed.pid());
+        for (String target : targets) {
+            if (target.equals(name) || target.equals(pkg)) return true;
+        }
+        return false;
+    }
+
+    /** Redact common sensitive tokens before storing or exporting live log lines. */
+    static String redact(String line) {
+        if (line == null || line.isEmpty()) return line;
+        String out = line;
+        out = out.replaceAll("(?i)(https?|ftp|ws|wss)://[^\\s\"']+", "$1://[redacted]");
+        out = out.replaceAll("(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[email]");
+        out = out.replaceAll("(?i)(bearer|token|password|passwd|secret|api[_-]?key|authorization)([=: ]+)[^\\s,;\"']+", "$1$2[redacted]");
+        out = out.replaceAll("(?i)(/(?:data|storage|sdcard|mnt|system|vendor)/)[^\\s\"']+", "$1[path]");
+        return out;
+    }
 }

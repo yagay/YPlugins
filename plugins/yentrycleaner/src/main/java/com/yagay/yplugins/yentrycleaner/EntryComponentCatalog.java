@@ -1,8 +1,11 @@
 package com.yagay.yplugins.yentrycleaner;
 
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProviderInfo;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
@@ -88,6 +91,38 @@ public final class EntryComponentCatalog {
                 if (info.activityInfo == null) continue;
                 add(out, "widget", info.activityInfo.packageName, info.activityInfo.name,
                     label(pm, info), info.activityInfo.enabled, q, limit);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            AppWidgetManager manager = AppWidgetManager.getInstance(context);
+            List<AppWidgetProviderInfo> providers = manager == null ? null : manager.getInstalledProviders();
+            if (providers != null) {
+                for (AppWidgetProviderInfo provider : providers) {
+                    if (provider == null || provider.provider == null) continue;
+                    ComponentName cn = provider.provider;
+                    boolean enabled = pm.getComponentEnabledSetting(cn) != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+                    String label = provider.loadLabel(pm) == null ? cn.getClassName() : provider.loadLabel(pm).toString();
+                    add(out, "widget", cn.getPackageName(), cn.getClassName(), label, enabled, q, limit);
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            LauncherApps launcher = context.getSystemService(LauncherApps.class);
+            if (launcher != null) {
+                LauncherApps.ShortcutQuery shortcutQuery = new LauncherApps.ShortcutQuery()
+                    .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                        | LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                        | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+                List<android.content.pm.ShortcutInfo> shortcuts = launcher.getShortcuts(shortcutQuery, android.os.Process.myUserHandle());
+                if (shortcuts != null) {
+                    for (android.content.pm.ShortcutInfo shortcut : shortcuts) {
+                        if (shortcut == null) continue;
+                        String pkg = shortcut.getPackage();
+                        String cls = shortcut.getActivity() != null ? shortcut.getActivity().getClassName() : shortcut.getId();
+                        String label = shortcut.getShortLabel() != null ? shortcut.getShortLabel().toString() : shortcut.getLongLabel() != null ? shortcut.getLongLabel().toString() : cls;
+                        add(out, "shortcut", pkg, cls, label, shortcut.isEnabled(), q, limit);
+                    }
+                }
             }
         } catch (Throwable ignored) {}
         return out.values().stream().limit(limit).toList();

@@ -10,7 +10,10 @@
     "SIGKILL, process details, pinning and parent-process navigation",
     "legacy TaskManagerModule parity (deliberately installs no behavioral hooks to protect system_server)",
     "sampling interval 1/2/5/10s, user/system/Linux category filters, sort direction, end-task confirmation, app label/package resolution",
-    "process details (status/cmdline/oom_score_adj/cgroup), copy details, launch app/app info, system/GPU/network sparkline history, network rate sorting and persisted config"
+    "process details (status/cmdline/oom_score_adj/cgroup), copy details, launch app/app info, system/GPU/network sparkline history, network rate sorting and persisted config",
+    "per-UID download/upload rates and rate sorting",
+    "SWAP metrics and history curve",
+    "explicit host root probing and lifecycle-aware sampling only while the page is resumed"
   ],
   "pending": [],
   "legacyRuntimeClass": "com.yagay.YTaskManager.YTaskManagerSuiteRuntime",

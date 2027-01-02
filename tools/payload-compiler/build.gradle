@@ -4,6 +4,7 @@ plugins {
 }
 def payload = file(providers.gradleProperty('payloadDir').get())
 def sdk = file(providers.gradleProperty('hostedClasspath').get())
+def shared = rootProject.projectDir.parentFile.parentFile.toPath().resolve('shared').toFile()
 android {
     namespace 'com.yagay.yplugins.payload'
     compileSdk { version = release(37) { minorApiLevel = 0 } }
@@ -11,8 +12,9 @@ android {
     buildFeatures { compose true; buildConfig false; androidResources false }
     sourceSets {
         main {
-            java.srcDirs = [new File(payload,'src/main/java'), file(providers.gradleProperty('generatedR').get())]
+            java.srcDirs = [new File(payload,'src/main/java'), new File(shared,'src/main/java'), file(providers.gradleProperty('generatedR').get())]
             kotlin.directories.add(new File(payload,'src/main/kotlin').absolutePath)
+            kotlin.directories.add(new File(shared,'src/main/kotlin').absolutePath)
         }
         test {
             java.srcDirs = [new File(payload,'src/test/java')]

@@ -1,15 +1,25 @@
 {
   "id": "ynotify",
   "name": "YNotify",
-  "version": "2.1.0",
-  "versionCode": 20100,
+  "version": "2.4.8",
+  "versionCode": 20408,
   "pluginApi": 2,
   "minAndroid": 31,
   "entry": "com.yagay.yplugins.ynotify.NotificationPlugin",
   "capabilities": [
     {
+      "id": "root",
+      "purpose": "Read root diagnostics and run notification trace commands",
+      "required": false
+    },
+    {
       "id": "notification_listener",
       "purpose": "Capture notifications according to plugin settings",
+      "required": false
+    },
+    {
+      "id": "accessibility",
+      "purpose": "Record Toast/dialog/popup/snackbar UI surface events in history",
       "required": false
     },
     {
